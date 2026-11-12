@@ -1,0 +1,42 @@
+镜头构图与项目初始化
+更新：2026-11-12
+
+本轮镜头
+参考低机位仰拍、前后景尺度差及侧向构图，保留横屏战斗可读性。
+玩家在画面左侧、被挑起目标在右侧；刀刃与腾空轮廓有独立空间。
+不直接照搬静态插画的倾斜地平线，动态镜头保留水平稳定和原有平滑切换。
+自由视角FOV从84提高到94度；锁定FOV独立保持86度，精防接触镜头81度。
+挑飞横向机位从后340/右185改为后300/右300cm，水平距离约387→424cm。
+机位起始高度55→35cm，跟随角色升高的比例30%→12%，仰拍感更明显。
+挑飞FOV为88度，瞄准点为玩家和目标胸口的中间位置。
+下劈基础镜距430→460cm；命中推进90→70cm，给特写保留更多空间。
+仍使用75毫秒局部顿帧、轻震与0.09/0.09/0.36秒的推近/停留/恢复节奏。
+只在实际有效命中时触发冲击，不因空挥或多个目标叠加。
+
+调参
+BP_SamuraiCharacter的SamuraiCamera组件：
+Free.BaseFOV = 94
+Focus.FocusFOV = 86
+Aerial Counter | Lift.AerialLiftBack = 300cm
+Aerial Counter | Lift.AerialLiftRight = 300cm
+Aerial Counter | Lift.AerialLiftGroundHeight = 35cm
+Aerial Counter | Lift.AerialLiftHeightFollow = 0.12
+Aerial Counter | Lift.AerialLiftFOV = 88
+Aerial Counter | Lift.AerialLiftTargetWeight = 0.50
+Aerial Counter.AerialCounterDistance = 460cm
+Aerial Counter.AerialCounterPivotLift = 40cm
+Impact | Slam.SlamPushInDistance = 70cm
+
+验证
+Development Editor编译通过。
+60Hz Guard 76项、原地图真实输入PIE 53项、30/60/120Hz Tracking各20项、Camera 6项通过，共195项自动检查。
+实际未锁定FOV读取为94度；实际腾空阶段FOV约88度。
+独立Lift和Apex截图已检查，实际玩家左、目标右且刀刃轮廓完整。
+截图位于Docs/Screenshots；独立截图不与连续命中验证混跑，避免读回图像影响帧时间。
+视觉截图模式通过正常WASD靠近到260cm；完整PIE保持原有285cm测试距离与全部伤害检查。
+
+仓库
+初始提交信息：项目初始化与摄像头调整
+Source、Config、Content、Scripts、Docs和uproject保留；生成输出与个人编辑器状态忽略。
+所有.uasset/.umap使用Git LFS（3363个文件，约1.06GB）。
+完整构建与测试命令见根目录README.md。

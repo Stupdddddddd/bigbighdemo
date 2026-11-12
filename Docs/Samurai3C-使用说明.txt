@@ -1,0 +1,93 @@
+历史阶段文档：当前功能与运行方式以仓库README及“镜头构图与项目初始化.txt”为准。
+
+Samurai 3C — 基础移动与镜头 Demo
+
+工程：.\bigbighdemo.uproject
+实际编译引擎：UE 5.8.4（<UE安装目录>）
+
+打开工程后直接 Play。默认启动地图已设置为：
+/Game/Samurai3C/Maps/L_SamuraiMovement
+
+角色蓝图：/Game/Samurai3C/Blueprints/BP_SamuraiCharacter
+原生父类：ASamuraiCharacter
+游戏模式：/Game/Samurai3C/Blueprints/BP_SamuraiGameMode
+原第三人称模板地图保留；新增地图提供坡道、台阶、墙柱和三个可锁定的测试目标。
+
+操作
+WASD：移动；鼠标：视角。
+Shift：按住冲刺；Ctrl：切换走路；Space：跳跃。
+鼠标中键：锁定/解除锁定；Q/E：左右切换目标；R：镜头回正。
+F1：显示/隐藏速度、输入和状态调试信息。
+手柄：左摇杆移动、右摇杆视角、LB冲刺、L3切换走路、A跳跃、R3锁定、方向键左右切换目标、Y回正。
+锁定时绕目标移动；按住冲刺会切回自由朝向，松开后恢复锁定步移。
+
+移动实现
+角色碰撞和位移由 CharacterMovementComponent 驱动；GhostSamurai 原地动画负责姿态。
+包含待机、走路、跑步、冲刺、起步、刹停、反向切换、跳跃/下落/落地及八方向锁定移动。
+根据素材根运动参考速度校准巡航步频；低摇杆输入保留慢速移动，起步动作按意图速度选择。
+姿态切换带惯性过渡，低速脚部接地使用双腿 IK 和骨盆补偿，摆动脚会释放 IK。
+胶囊不会等待起步动画结束才移动。默认自由转身 900 度/秒，锁定转身 720 度/秒。
+
+镜头实现
+自由跟随使用水平/垂直分离阻尼、受限速度前视、轻微冲刺 FOV 变化与落地反馈。
+锁定镜头参考所提供文章的椭圆轨道思路，并加入连续轨道计算和双主体视锥构图约束。
+锁定后自动追踪玩家到目标的水平方向并调整机位，也有限跟随目标高度；手动视角优先，停止输入约0.65秒后平滑恢复。
+回正使用圆形轨道过渡；默认关闭冲刺自动转向，避免斜向输入与镜头形成绕圈反馈。
+所有跟随、前视和肩部偏移之后再做球形碰撞检测，遇墙立即缩短，离墙缓慢恢复。
+镜头过近时仅对当前角色所属视角隐藏角色 Mesh，保留阴影；离开后恢复，进入/退出阈值不同以防闪烁。
+锁定对象超距、持续遮挡或被销毁时安全释放。测试目标不包含攻击或 AI。
+参考文章：https://linyouker.site/2024/03/04/类《鬼泣5》camera逻辑拆解/
+本实现是对该分析思路的工程化应用，不是 Capcom 官方实现。
+
+常用调参位置
+打开 BP_SamuraiCharacter 的 Class Defaults：
+  Samurai | Movement：走/跑/冲刺速度、自由/锁定转身速度。
+  Samurai | Input：鼠标灵敏度、手柄视角速度、Y轴反转。
+  Samurai | Animation：过渡时间、脚部接地开关、鞋底高度。
+选中 SamuraiCamera 组件：
+  Free：跟随距离、肩部偏移、FOV、俯仰范围、阻尼与前视。
+  Focus：锁定距离、构图权重、遮挡宽限与切换过渡。
+  Focus Tracking：自动追踪开关、水平/垂直跟随速度、手动优先宽限与近身稳定距离。
+  Collision：镜头碰撞球、恢复速度、近距离角色隐藏参数。
+默认速度（cm/s）：走220，跑505，冲刺667，锁定跑375，锁定后退适当减速。
+默认镜头：跟随365cm、FOV84度、冲刺增加最多4度。
+
+代码位置
+.\Source\bigbighdemo\Samurai
+  SamuraiCharacter：角色、Enhanced Input 和参数入口。
+  SamuraiMovementComponent：加速、制动、朝向与移动约束。
+  SamuraiAnimInstance：完整原生动画图、动作选择、同步、惯性过渡和脚部 IK。
+  SamuraiCameraComponent：跟随、锁定、构图、碰撞与近距离可见性。
+  SamuraiFocusTarget / SamuraiHUD / SamuraiGameMode：测试目标、操作提示和默认游戏模式。
+  SamuraiValidationDriver / SamuraiShowcaseDriver / Tests：仅显式验证参数启用的测试代码。
+动画类直接使用 USamuraiAnimInstance；不要创建空 AnimBP 替换它，否则会覆盖当前原生动画图。
+
+资产与原文件保护
+动作包已经导入 Content\GhostSamurai_Bundle，使用其原始骨架，不依赖 Manny 重定向。
+当前外观 SK_GhostSamurai 本身就是动作包提供的白色 UE4 Mannequin，不是加载失败的替代模型。
+采用空手 Mesh 和 Common 动作；攻击、翻滚、战斗状态机暂未接入。
+配置、源码和工程描述的修改前备份：
+.\Saved\Codex3C\Backups\BeforeSamurai3C
+原模板地图及其外部 Actor 已做文件哈希对照，保持不变。
+
+复现验证
+先关闭占用项目模块的编辑器，再在 PowerShell 执行：
+& '<UE安装目录>\Engine\Build\BatchFiles\Build.bat' bigbighdemoEditor Win64 Development '-Project=.\bigbighdemo.uproject' -WaitMutex -NoHotReloadFromIDE
+& '.\Scripts\Samurai3C\RunValidation.ps1' -Suite All
+可分别选择 Movement、Camera、Showcase。报告和引擎渲染截图位于 Saved\Codex3C。
+Showcase 通过 Enhanced Input 注入动作，实际运行角色回调并渲染截图。
+30/60/120 Hz 检查是固定模拟步长一致性测试，不代表硬件性能测量。
+
+初版基础3C验证结果（2026-11-10）
+Development Editor C++ 编译成功。
+30/60/120 Hz 各17项移动检查全部通过，包含测试地面真实碰撞前置验证。
+4项镜头自动化测试全部通过。
+25项 Enhanced Input 与实际渲染检查全部通过，保存8张1440×900引擎截图并完成画面检查。
+额外检查包括贴墙时隐藏自身、保留阴影标志，以及实际走离墙后恢复显示。
+自动追踪更新的行为、调参与独立验证见同目录“摄像头自动追踪-更新说明.txt”及对应报告。
+
+当前边界
+这是一版可玩的基础 3C；使用原地动画、步频适配和惯性过渡，尚非 Motion Matching 或 Distance Matching。
+混合步态的中间速度是近似匹配，急停等使用短时间窗口衔接，后续可结合你的试玩反馈进一步调校。
+手柄映射已实现，但本轮没有实体手柄人工试玩。未进行打包发行及多人网络验证。
+

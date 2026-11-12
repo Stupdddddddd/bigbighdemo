@@ -1,0 +1,25 @@
+# Unreal-generated output and machine-local state
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+.vs/
+.idea/
+.vscode/
+*.sln
+*.slnx
+*.suo
+*.user
+*.VC.db
+*.VC.opendb
+__pycache__/
+*.py[cod]
+
+# Local secrets and OS files
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+Thumbs.db
+.DS_Store

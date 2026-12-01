@@ -1,0 +1,54 @@
+Boris逐招平衡与弹反瘫痪（2026-11-15）
+
+设计参数
+按60Hz基准，左键精准弹反有效期5/60秒，右键点按格挡弹反有效期10/60秒。
+AM_Parry 的 Active Start 到 Recovery Start 两个分支通知决定左键窗口；右键取其2倍。
+各怪物招式原有精准弹反通知仍独立保留，命中必须同时落在玩家有效期和怪物招式允许范围内。
+右键窗口从实际开始格挡时计算；被保护的退步期间允许预输入，窗口在动作真正接入后开始。
+
+强度顺序、退步距离（cm）、冷却（s）：
+Probe 普攻                  100.0000   0
+DoubleClaw 双爪             120.0000   5
+MarchingFlurry 追步十连爪   144.0000   6
+HeavyClaw 重爪              172.8000   8
+LowGrab 探身掏爪            207.3600  10
+Pounce 飞扑                 248.8320  12
+LeapSlam 下砸               298.5984  15
+格挡后退和未格挡受击使用同一力度档位；普通轻受击仍播放完整动画，退步期间输入不能取消位移。
+下砸、飞扑和掏爪保留击飞倒地，按发射高度和角色实际重力计算水平速度，使平地水平飞行约等于对应距离。
+击飞期间关闭该次受击的水平空气制动，落地恢复正常运动参数。墙体碰撞仍截短位移，斜坡/高低差影响落地距离。
+30Hz实测发现拳头中心最低采样约15cm，旧12cm触地球可能在两帧间漏掉落地；将下砸GroundImpactFistRadius设为20cm，仍只在下冲通知窗口内做真实地面确认，特效/声音/伤害共用该落点。
+非普攻的 CooldownAfterFinish 开启，完成或被中断时刷新完整冷却；长连招过程中不会耗完冷却后立即再次起招。
+普通攻击无冷却，可继续近身交锋。冷却只影响招式选择，不增加不可行动的待机时间。
+
+血量、反馈
+DA_BorisEnemy MaxHealth 从300提高到1500。版本化迁移只乘5一次；重复执行不会再次乘5。
+玩家血条位于左下角，继续读取GAS真实血量；后续能量版本移除操作提示、VITALITY文字和Boss名字。
+格挡火花增加为32条长火花、放射范围约原来的5倍，持续0.24秒；GuardSparkScale 可继续调节。
+SamuraiWeaponImpactComponent 在真实扣血后生成附着受击骨骼的斩击线，普攻三段分别使用向上斜切、向下斜切和近水平切。
+斩击线根据实际扫掠接触区域寻找骨骼锚点，随身体运动，不总是在角色根位置播放；约0.2秒淡出，无碰撞。
+同一挥击/命中组不重复生成，挥空、无敌、零伤害不会产生受击斩击线。
+
+右键弹反的 Recall 表演
+源动画为 /Game/ParagonBoris/Characters/Heroes/Boris/Animations/Recall，供应商资产不修改。
+自有 AM_Boris_TapParryCollapse 用0.18秒跪下，并保持到弹反成功后1秒；AM_Boris_TapParryStandUp 反向播放跪下段，现改为0.56秒分段平滑站起。
+源动画后半段一直跪地，没有现成起身段，因此反向使用其下降段；1秒为开始起身时间，恢复进攻在约1.56秒。
+瘫痪期间继续保留小幅碰撞扫掠击退，但不启用普攻命中的身体抖动叠加。
+玩家F技能仍能正常扣血，但不会把已获得的瘫痪替换为更短的普通受击硬直。
+两段均使用 ComboDeflection 全身槽，独立于攻击所在组。最新十连击不再使用Recall，改为0.20秒后仰和20cm退步后继续下一击，详见能量与连续弹反.txt。
+左键精准弹反仍取消整套连招并获得反击派生；死亡、关闭AI或其他合法强制状态清理瘫痪与待恢复实例。
+
+调整入口
+逐招资产：Content/SamuraiEnemy/Boris/DA_Boris_*.uasset，参数 BlockRecoilDistance、PlayerLightHitRecoilDistance、ImpactKnockbackDistance、KnockdownHorizontalDistance、Cooldown。
+敌人配置：DA_BorisEnemy 的 MaxHealth、TapParryParalysisSeconds、TapParryCollapseMontage、TapParryStandUpMontage。
+迁移：Scripts/SamuraiEnemy/tune_boris_balance.py，须带 -SamuraiApplyEnemyAssets -SamuraiApplyBorisBalance；自动备份至 Saved/CodexEnemy/BalanceBackups，标记后保留后续设计调整。
+实战验证：RunBorisBalanceValidation.ps1、RunBorisComboDeflectionValidation.ps1；受击输入回归使用 RunPlayerImpactValidation.ps1。
+测试使用实际PIE、真实招式碰撞、GAS伤害、角色移动组件、蒙太奇姿态与视口截图，不直接注入弹反成功或扣血结果。
+
+历史逐招平衡版本验证结果（早于能量与连续弹反更新）
+Development Editor / Win64最终构建成功。最终DLL之后，原生敌人回归1312项、30Hz真实PIE的11个场景115项、有声60Hz受击输入/墙体/连续格挡10个场景140项，合计1567项、0失败。
+30Hz覆盖下砸格挡及击飞、完整Recall恢复、瘫痪中被F技能命中、特殊招被弹反后的冷却、不同方向刀痕和5/10帧窗口；下砸实际触地冲击仅触发一次，格挡退步298.666cm，未防御水平飞行299.068cm。
+本轮较早的完整60Hz七招格挡/伤害、刀痕、Recall与HUD的18个场景189项通过；十连击连续十次右键33项、三次右键转左键精准弹反19项、瘫痪中禁用AI清理9项通过；防御原生115项通过。最终补丁只增加瘫痪中技能命中保护与低帧率拳头触地容差，后续专用场景已覆盖。
+七档60Hz实测格挡退步依次100.03、120.04、144.04、172.85、207.41、248.89、298.67cm；未格挡击飞三档约207.87、249.41、299.04cm。右键连续弹反每次小幅退步20.017cm，暂停加起身约1.40～1.43秒，原AttackSerial保持到十击自然结束。
+汇总Saved/CodexEnemy/boris-balance-summary.json区分最终DLL后的回归与较早特性检查，并记录报告及DLL SHA256；生成入口Scripts/SamuraiEnemy/summarize_boris_balance.py。
+截图：Docs/Screenshots/BorisRecall_Paralysis.png、BorisGuard_LargeSparks.png、BorisSword_DirectionalCut.png。自动验证覆盖时序、碰撞、姿态和真实音频播放；后续手感仍可按上述参数继续调整。

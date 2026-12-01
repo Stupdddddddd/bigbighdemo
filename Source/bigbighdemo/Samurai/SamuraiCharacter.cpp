@@ -1,10 +1,23 @@
 #include "SamuraiCharacter.h"
+#include "SamuraiGameMode.h"
+#include "Combat/SamuraiCombatTags.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/AnimMontage.h"
+#include "Combat/SamuraiWeaponImpactComponent.h"
+#include "Combat/SamuraiEnergyComponent.h"
+#include "Combat/SamuraiPrecisionFeedbackComponent.h"
 #include "SamuraiMovementComponent.h"
 #include "SamuraiCameraComponent.h"
 #include "SamuraiAnimInstance.h"
 #include "AbilitySystemComponent.h"
 #include "AbilitySystemGlobals.h"
 #include "Combat/SamuraiCombatComponent.h"
+#include "Combat/SamuraiCombatFeedbackComponent.h"
+#include "Combat/SamuraiCombatAudioComponent.h"
+#include "Combat/SamuraiJustComponent.h"
+#include "Combat/SamuraiIncomingHitFeedbackComponent.h"
+#include "Combat/SamuraiAttackHitPauseComponent.h"
+#include "Combat/SamuraiAttackFacingComponent.h"
 #include "Combat/SamuraiCombatAttributeSet.h"
 #include "Combat/SamuraiCombatConfig.h"
 #include "Combat/SamuraiTrainingTarget.h"
@@ -52,6 +65,15 @@ ASamuraiCharacter::ASamuraiCharacter(const FObjectInitializer& ObjectInitializer
     AbilitySystem = CreateDefaultSubobject<UAbilitySystemComponent>(TEXT("AbilitySystem"));
     CombatAttributes = CreateDefaultSubobject<USamuraiCombatAttributeSet>(TEXT("CombatAttributes"));
     Combat = CreateDefaultSubobject<USamuraiCombatComponent>(TEXT("Combat"));
+    CombatFeedback = CreateDefaultSubobject<USamuraiCombatFeedbackComponent>(TEXT("CombatFeedback"));
+    CombatAudio = CreateDefaultSubobject<USamuraiCombatAudioComponent>(TEXT("CombatAudio"));
+    JustCombat = CreateDefaultSubobject<USamuraiJustComponent>(TEXT("JustCombat"));
+    WeaponImpact = CreateDefaultSubobject<USamuraiWeaponImpactComponent>(TEXT("WeaponImpact"));
+    Energy = CreateDefaultSubobject<USamuraiEnergyComponent>(TEXT("Energy"));
+    PrecisionFeedback = CreateDefaultSubobject<USamuraiPrecisionFeedbackComponent>(TEXT("PrecisionFeedback"));
+    IncomingHitFeedback = CreateDefaultSubobject<USamuraiIncomingHitFeedbackComponent>(TEXT("IncomingHitFeedback"));
+    AttackHitPause = CreateDefaultSubobject<USamuraiAttackHitPauseComponent>(TEXT("AttackHitPause"));
+    AttackFacing = CreateDefaultSubobject<USamuraiAttackFacingComponent>(TEXT("AttackFacing"));
     WeaponTrace = CreateDefaultSubobject<USamuraiWeaponTraceComponent>(TEXT("WeaponTrace"));
     WeaponMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Katana"));
     WeaponMesh->SetupAttachment(GetMesh(), TEXT("katana_r"));
@@ -59,6 +81,8 @@ ASamuraiCharacter::ASamuraiCharacter(const FObjectInitializer& ObjectInitializer
     WeaponMesh->SetCanEverAffectNavigation(false);
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Katana(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai/Weapon/Mesh/Katana/SM_Katana01.SM_Katana01"));
     if (Katana.Succeeded()) WeaponMesh->SetStaticMesh(Katana.Object);
+    static ConstructorHelpers::FObjectFinder<UAnimSequence> DeathClip(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai/Katana/Apose/Die/Inplace/GhostSamurai_APose_Die03_Inplace.GhostSamurai_APose_Die03_Inplace"));
+    if (DeathClip.Succeeded()) DeathAnimation = DeathClip.Object;
 }
 
 UAbilitySystemComponent* ASamuraiCharacter::GetAbilitySystemComponent() const { return AbilitySystem; }
@@ -70,6 +94,7 @@ void ASamuraiCharacter::BeginPlay()
     AbilitySystem->InitAbilityActorInfo(this, this);
     WeaponTrace->ConfigureBlade(WeaponMesh, NAME_None, FVector(0,5,0), NAME_None, FVector(0,96,0));
     Combat->Initialize(AbilitySystem, WeaponTrace);
+    Energy->Initialize();
     if (USamuraiAnimInstance* Animation = Cast<USamuraiAnimInstance>(GetMesh()->GetAnimInstance()))
     {
         Animation->TransitionBlendTime = LocomotionBlendTime;
@@ -87,8 +112,12 @@ void ASamuraiCharacter::PawnClientRestart()
 
 void ASamuraiCharacter::UnPossessed()
 {
+    if (AttackFacing) AttackFacing->ResetAttackFacing();
+    if (AttackHitPause) AttackHitPause->ClearHitPause();
+    if (IncomingHitFeedback) IncomingHitFeedback->ClearFeedback();
     MoveInput = FVector2D::ZeroVector;
     bSprintHeld = false;
+    bRunToggleEnabled = false;
     if (Combat) Combat->CancelCurrentAction();
     if (AbilitySystem) AbilitySystem->CancelAllAbilities();
     RemoveInputMapping();
@@ -97,6 +126,9 @@ void ASamuraiCharacter::UnPossessed()
 
 void ASamuraiCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    if (AttackFacing) AttackFacing->ResetAttackFacing();
+    if (AttackHitPause) AttackHitPause->ClearHitPause();
+    if (IncomingHitFeedback) IncomingHitFeedback->ClearFeedback();
     if (Combat) Combat->CancelCurrentAction();
     if (AbilitySystem) AbilitySystem->CancelAllAbilities();
     if (WeaponTrace) WeaponTrace->ClearWeapon();
@@ -107,6 +139,15 @@ void ASamuraiCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 void ASamuraiCharacter::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    if (bPlayingDeath)
+    {
+        if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
+            if (DeathMontage && Anim->Montage_GetPosition(DeathMontage) >= DeathMontage->GetPlayLength()-.025f)
+                Anim->Montage_Pause(DeathMontage);
+        return;
+    }
+    if (const ASamuraiGameMode* Mode = GetWorld()->GetAuthGameMode<ASamuraiGameMode>())
+        if (Mode->bBattleResolved) return;
     const FRotator ViewYaw(0.f, SamuraiCamera->GetViewYaw(), 0.f);
     const FVector Direction = ViewYaw.RotateVector(FVector(MoveInput.Y, MoveInput.X, 0.f));
     if (Combat)
@@ -141,6 +182,7 @@ void ASamuraiCharacter::Landed(const FHitResult& Hit)
 {
     const float ImpactSpeed = FMath::Abs(GetVelocity().Z);
     Super::Landed(Hit);
+    if (IncomingHitFeedback) IncomingHitFeedback->NotifyLanded(Hit);
     SamuraiCamera->NotifyLanded(ImpactSpeed);
     if (Combat) Combat->NotifyLanded();
 }
@@ -151,8 +193,42 @@ void ASamuraiCharacter::SetMovementInput(FVector2D Value)
 }
 void ASamuraiCharacter::SetSprintHeld(bool bHeld)
 {
-    bSprintHeld = bHeld;
-    if (bHeld) bWalkToggled = false;
+    bSprintHeld = bHeld || bRunToggleEnabled;
+    if (bSprintHeld) bWalkToggled = false;
+}
+
+void ASamuraiCharacter::ToggleRunWalk()
+{
+    if (bPlayingDeath) return;
+    bRunToggleEnabled = !bRunToggleEnabled;
+    bSprintHeld = bRunToggleEnabled;
+    bWalkToggled = !bRunToggleEnabled;
+}
+
+void ASamuraiCharacter::HandleCombatDeath()
+{
+    if (bPlayingDeath) return;
+    bPlayingDeath = true;
+    if (AttackFacing) AttackFacing->ResetAttackFacing();
+    MoveInput = FVector2D::ZeroVector;
+    bRunToggleEnabled = bSprintHeld = false;
+    ConsumeMovementInputVector();
+    IncomingHitFeedback->ClearFeedback();
+    AttackHitPause->ClearHitPause();
+    GetCharacterMovement()->StopMovementImmediately();
+    if (GetCharacterMovement()->IsMovingOnGround()) GetCharacterMovement()->DisableMovement();
+    GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn,ECR_Ignore);
+    if (DeathAnimation)
+    {
+        DeathMontage = UAnimMontage::CreateSlotAnimationAsDynamicMontage(DeathAnimation,TEXT("FullBody"),.12f,.1f,1.f,1);
+        DeathMontage->bEnableAutoBlendOut = false;
+        if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
+        {
+            Anim->Montage_Stop(.08f);
+            Anim->Montage_Play(DeathMontage,1.f);
+        }
+    }
+    if (ASamuraiGameMode* Mode = GetWorld()->GetAuthGameMode<ASamuraiGameMode>()) Mode->NotifyCombatDeath(this);
 }
 
 void ASamuraiCharacter::CreateInputMapping()
@@ -189,7 +265,6 @@ void ASamuraiCharacter::CreateInputMapping()
     Map(SamuraiInput::Mouse, EKeys::Mouse2D);
     Map(SamuraiInput::Jump, EKeys::SpaceBar);
     Map(SamuraiInput::Jump, EKeys::Gamepad_FaceButton_Bottom);
-    Map(SamuraiInput::Sprint, EKeys::LeftShift);
     Map(SamuraiInput::Sprint, EKeys::Gamepad_LeftShoulder);
     Map(SamuraiInput::Walk, EKeys::LeftControl);
     Map(SamuraiInput::Walk, EKeys::Gamepad_LeftThumbstick);
@@ -209,6 +284,7 @@ void ASamuraiCharacter::CreateInputMapping()
     Map(SamuraiInput::Skill, EKeys::Gamepad_RightShoulder);
     Map(SamuraiInput::Block, EKeys::RightMouseButton);
     Map(SamuraiInput::Block, EKeys::Gamepad_LeftTrigger);
+    Map(SamuraiInput::Dodge, EKeys::LeftShift);
     Map(SamuraiInput::Dodge, EKeys::LeftAlt);
     Map(SamuraiInput::Dodge, EKeys::Gamepad_FaceButton_Right);
 }
@@ -287,7 +363,7 @@ void ASamuraiCharacter::StickLook(const FInputActionValue& Value)
 }
 void ASamuraiCharacter::SprintPressed() { SetSprintHeld(true); }
 void ASamuraiCharacter::SprintReleased() { SetSprintHeld(false); }
-void ASamuraiCharacter::ToggleWalk() { bWalkToggled = !bWalkToggled; }
+void ASamuraiCharacter::ToggleWalk() { ToggleRunWalk(); }
 void ASamuraiCharacter::ToggleFocus() { SamuraiCamera->ToggleFocus(); }
 void ASamuraiCharacter::FocusPrevious() { SamuraiCamera->CycleFocus(-1.f); }
 void ASamuraiCharacter::FocusNext() { SamuraiCamera->CycleFocus(1.f); }

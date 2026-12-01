@@ -3,6 +3,8 @@ Binaries/
 DerivedDataCache/
 Intermediate/
 Saved/
+# Generated cook/open ordering logs; keep authored Build resources trackable.
+Build/*/FileOpenOrder/
 .vs/
 .idea/
 .vscode/

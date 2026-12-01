@@ -3,6 +3,8 @@
 #include "SamuraiCameraComponent.h"
 #include "Combat/SamuraiCombatComponent.h"
 #include "Combat/SamuraiCombatConfig.h"
+#include "Combat/SamuraiIncomingHitFeedbackComponent.h"
+#include "Combat/SamuraiAttackFacingComponent.h"
 #include "Components/CapsuleComponent.h"
 
 USamuraiMovementComponent::USamuraiMovementComponent()
@@ -88,12 +90,24 @@ void USamuraiMovementComponent::UpdateVelocityBeforeMovement(float DeltaSeconds)
     // Animation and root motion sources are already prepared here. A paused
     // montage supplies no root delta, so discard ordinary horizontal inertia
     // while the action locks movement, preserving gravity and authored motion.
-    if (Samurai && Samurai->Combat && !Samurai->Combat->CanMove()
+    const bool bPhysicalKnockdown = Samurai && Samurai->IncomingHitFeedback
+        && Samurai->IncomingHitFeedback->IsIncomingKnockdownActive();
+    if (Samurai && Samurai->Combat && !Samurai->Combat->CanMove() && !bPhysicalKnockdown
         && !bAnimationRootMotion && !CurrentRootMotion.HasOverrideVelocity() && !CurrentRootMotion.HasAdditiveVelocity())
     {
         Velocity.X = Velocity.Y = 0.f;
         if (AerialRootSerial != INDEX_NONE) Velocity.Z = 0.f;
     }
+}
+
+void USamuraiMovementComponent::ApplyVelocityBraking(float DeltaTime, float Friction, float BrakingDeceleration)
+{
+    const ASamuraiCharacter* Samurai = Cast<ASamuraiCharacter>(CharacterOwner);
+    const float Scale = IsFalling() && Samurai && Samurai->IncomingHitFeedback
+        ? Samurai->IncomingHitFeedback->GetKnockdownAirBrakingScale() : 1.f;
+    // Scope the calculation instead of overwriting movement settings: landing,
+    // cancellation, death and another action automatically use ordinary braking.
+    Super::ApplyVelocityBraking(DeltaTime, Friction * Scale, BrakingDeceleration * Scale);
 }
 
 void USamuraiMovementComponent::PhysicsRotation(float DeltaTime)
@@ -104,6 +118,7 @@ void USamuraiMovementComponent::PhysicsRotation(float DeltaTime)
         Super::PhysicsRotation(DeltaTime);
         return;
     }
+    if (Samurai->IncomingHitFeedback && Samurai->IncomingHitFeedback->IsIncomingKnockdownActive()) return;
     if (const USamuraiCombatComponent* Combat = Samurai->Combat)
     {
         if (Combat->GetCurrentAction() == ESamuraiActionId::Dodge || Combat->GetCurrentAction() == ESamuraiActionId::Parry) return;
@@ -121,6 +136,18 @@ void USamuraiMovementComponent::PhysicsRotation(float DeltaTime)
         const USamuraiActionConfig* Action = Combat->GetActionConfig(Combat->GetCurrentAction());
         if (Action && (Action->Layer == ESamuraiActionLayer::Basic || Action->Layer == ESamuraiActionLayer::Skill))
         {
+            if (Samurai->AttackFacing && Samurai->AttackFacing->HasAttackTarget())
+            {
+                float DesiredYaw = 0.f, TurnRate = 0.f;
+                if (Samurai->AttackFacing->GetDesiredYaw(DesiredYaw, TurnRate))
+                {
+                    FRotator Rotation = UpdatedComponent->GetComponentRotation();
+                    Rotation.Yaw = FMath::FixedTurn(Rotation.Yaw, DesiredYaw, TurnRate * DeltaTime);
+                    Rotation.Pitch = Rotation.Roll = 0.f;
+                    MoveUpdatedComponent(FVector::ZeroVector, Rotation.Quaternion(), true);
+                }
+                return;
+            }
             // Steering has a bounded preparation window. Once the strike starts,
             // lock its facing so target movement cannot bend the blade's arc.
             if (Combat->GetCurrentPhase() == ESamuraiActionPhase::Windup
@@ -129,11 +156,6 @@ void USamuraiMovementComponent::PhysicsRotation(float DeltaTime)
                 FVector Desired = Combat->GetMovementIntentDirection();
                 if (Combat->IsCounterSkill() && IsValid(Combat->GetCounterTarget()))
                     Desired = Combat->GetCounterTarget()->GetActorLocation() - Samurai->GetActorLocation();
-                else if (Samurai->IsFocusMoving())
-                {
-                    const AActor* Target = Samurai->SamuraiCamera->GetFocusTarget();
-                    if (IsValid(Target)) Desired = Target->GetActorLocation() - Samurai->GetActorLocation();
-                }
                 if (!Desired.IsNearlyZero())
                 {
                     const float Limit = Combat->IsCounterSkill() ? 180.f : FMath::Clamp(Action->MaxWindupTurnDegrees, 0.f, 180.f);

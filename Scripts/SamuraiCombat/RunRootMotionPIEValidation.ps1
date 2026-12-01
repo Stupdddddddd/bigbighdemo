@@ -11,7 +11,7 @@ New-Item -ItemType Directory -Path $scratch -Force | Out-Null
 $env:TEMP = $scratch
 $env:TMP = $scratch
 if (Test-Path -LiteralPath $reportPath) { Remove-Item -LiteralPath $reportPath }
-$testArgs = @(('"'+$projectFile+'"'), '-RenderOffscreen', '-Unattended', '-NoSplash', '-NoP4', '-NoSound',
+$testArgs = @(('"'+$projectFile+'"'), '/Game/Samurai3C/Maps/L_SamuraiMovement', '-RenderOffscreen', '-Unattended', '-NoSplash', '-NoP4', '-NoSound',
     '-windowed', '-ResX=1280', '-ResY=720', '-SamuraiRootMotionPIEValidate',
     ('-ExecCmds="t.MaxFPS 60,py exec(open(r'''+$scriptFile+''').read())"'),
     ('-abslog="'+$results+'\root-motion-pie.log"'))

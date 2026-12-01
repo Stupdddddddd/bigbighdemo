@@ -1,0 +1,82 @@
+Boris 追步十连爪、加长飞扑、收招游弋与拳落地冲击
+2026-11-15参数覆盖：当前击退力度、5～15秒招式冷却、Recall瘫痪1秒并起身、左右键5帧/10帧窗口，以同目录Boris逐招平衡与弹反瘫痪.txt为准。下文保留此前实现与历史验证记录；十连击暂停后继续、左键取消整套的规则仍有效。
+2026-11-14。本文件覆盖旧版“下砸落地反馈”中以胶囊落地为准的时刻、伤害、窗口和击退参数。
+
+追步左右十连爪
+配置 /Game/SamuraiEnemy/Boris/DA_Boris_MarchingFlurry，已加入 DA_BorisEnemy，当前共七招。
+起招480–650cm，与修改前飞扑一致。左爪Primary_B、右爪Primary_A交替五轮，共十击；每段0.6秒，总长6.2秒，段间80ms姿态混合。
+使用项目自有、无根运动的 AS_Boris_MarchingFlurry 和 UpperBody 槽。spine_01起三节脊柱渐变遮罩，上身出拳；骨盆和双腿始终取真实导航步态，移动速度不靠播放攻击动画伪造。
+追步最高380cm/s，接近时减速；110cm内停步，128cm外再次追击，避免距离阈值来回切换。普通轻击仍只产生全身抖动，不终止连招。
+左爪命中段为每段+.12～.28秒；右爪为+.27～.43秒，按分层后的实际接触采样校准。Flurry1～Flurry10是独立命中组，每击只有一次真实伤害结算。
+每击都有独立Precision Parry通知。右键窗口仍从对应左键窗口同中心扩展1.5倍。正常格挡不会终止整套连击；十连击的右键弹反改为后仰退步后接续下一击，左键精准弹反仍打断整套并进入Counter派生（详见下节）。
+伤害9/击，冷却10秒，招牌合法机会跳过预算2，完整收招后额外恢复.65秒。全套中的前两拳可以在远处接近时挥空；玩家后退、闪避或防御会改变后续实际命中数。
+
+十连击连续右键弹反（2026-11-14追加）
+仅DA_Boris_MarchingFlurry开启ContinueAfterTapParry；其他六招保持各自原有弹反中断规则。
+右键成功时当前这一拳被消耗，原攻击实例暂停，原AttackSerial、目标与剩余命中组保留；后仰期间不发伤害、不开放弹反窗口、不追踪转身、不继续导航或另选招式。
+独立ComboDeflection槽在原有攻击层之后播放AM_Boris_ComboDeflection，使用Stun_Start前.30秒、1.25倍速，35ms混入、60ms混出。额外ComboDeflectionLeanDegrees=14度后仰脉冲分布到根骨、腰和胸，约66ms达到峰值并平滑归零；仅修改骨骼姿态，避免原片段开头反应不明显。角色仍保持Attack执行所有权，不进入普通Stagger或完整招式恢复。
+ComboDeflectionSeconds=.22秒；ComboDeflectionDistance=20cm，通过CMC根运动源在.12秒内完成有碰撞的水平退步，遇墙截短。
+TapContinuationTimes为蒙太奇源时间[.6,1.2,1.8,2.4,3.0,3.6,4.2,4.8,5.4,6.0]。弹反后跳到本击结束后的下一处前摇，末击跳到6.0秒收招段；这些位置可独立调整，不依赖生产代码里写死“第几拳”。
+接续时清空上一拳姿态缓存，下一帧重建轨迹，防止跨动作跳转扫出额外伤害；已消费命中组不会重置。只有最后自然结束才发布一次Completed事件并开始原.65秒恢复游弋。
+左键精准弹反仍经原PrecisionParried取消路径，清理短后仰动画、退步根运动源与待接续时间，授予原有Counter；不会在Counter后重新启动剩余拳数。死亡、禁用AI、外部取消也会清理待接续状态。
+迁移脚本Scripts/SamuraiEnemy/tune_boris_combo_deflection.py需显式-SamuraiApplyEnemyAssets -SamuraiApplyComboDeflection；修改前备份到Saved/CodexEnemy/ComboDeflectionBackups。版本标签使重跑保留后续手工调参，Paragon源资产和骨架不写盘。
+验证入口Scripts/SamuraiEnemy/RunBorisComboDeflectionValidation.ps1：使用真实PIE动画、导航、映射鼠标输入和GAS接触，覆盖连续十次右键、前三次右键后左键精准弹反、后仰中禁用AI。近身强制起招仅用于覆盖全部十击，不改变资产480–650cm选招范围。
+本轮最终构建通过。最终DLL之后重新运行的验证合计1451项、0失败：30/60/120限帧连续十次右键各32项；60限帧右键三次转左键精准弹反18项、后仰取消9项；600cm追步和持续格挡20项；原有六招60Hz固定步长原生回归1308项。保存资产独立审计通过。
+三档均真实接触Flurry1～Flurry10、十次弹开、十次接续、一次自然结束；实测每次无障碍退步20.017cm，按帧采样硬直.220～.263秒。左右各五拳可全部连续弹反，玩家无伤；精准弹反用例在第四拳停止，并进入一次Counter。
+证据Saved/CodexEnemy/boris-combo-deflection-summary.json记录DLL与各报告SHA256，防止沿用旧报告；画面Docs/Screenshots/BorisComboDeflection_BackLean.png与BorisComboDeflection_RepeatedDeflect.png。截图仅供姿态复核，不用于性能结论。
+
+飞扑
+DA_Boris_Pounce使用新自有副本AS_Boris_Pounce_Long_RM。额外前冲曲线450→650cm，保留完整RMB动画和原命中窗口；包含源轨迹后终点前移实测651.665cm。
+起招650–850cm，参考750cm；仍在起招时一次性计算0.8～1.25倍率，之后不追踪玩家落点。CMC处理墙体扫掠，结束、弹反和其他取消均恢复原根运动倍率。
+伤害30、未防御击飞倒地、普通格挡退步200cm/.35秒仍保留。
+
+收招等待改为游弋
+完整攻击蒙太奇结束后，原来的PostAttackRecoverySeconds + BetweenAttacks计时保持不变。
+角色仍持有Recover状态与AttackRecoveryUntil，期间不能发起下一招；AI可在这个期限内执行原有导航游弋，动画恢复真实步态。
+该许可只适用于自然攻击结束后的额外等待，不授予硬直、弹反退步、被挑空或落地起身阶段。完整动画中的回收动作仍保留。
+普通长游弋仍响应玩家主动靠近、后撤；额外恢复游弋不会因玩家靠近提前偷掉攻击冷却。
+
+下砸以右拳落地为唯一冲击事件
+保留完整Ultimate_LSA及已有250cm升降根运动。旧实现把头部XY投到胶囊底部，在1.36秒触发，晚于拳头真实触地。
+现在Landing Impact通知1.23秒只负责“开始检测”；随后.20秒内，读取实际已评估的hand_r世界位置，在下降时检测拳面半径12cm与可行走地面的接触。
+命中、冲击特效、重击声和短促大震屏由同一次触地事件产生；特效投到拳头正下方地面，不取头部或胶囊位置。每个AttackSerial只触发一次，触地前取消不会产生延迟事件。
+GroundImpactDamageRadius=280cm；只有半径内、地面附近且无遮挡的玩家参与一次真实GAS接触。原头部/双手提前扫掠伤害不再叠加；保留命中阶段通知用于可读阶段和编辑。
+未防御：伤害30；从拳落点指向玩家的水平径向速度800cm/s，向上760cm/s；空中刹车按本招缩放到普通值的.22，保证实测水平飞行超过3米；实际落地后依次倒地、起身。减速缩放仅在本次Airborne物理计算中有效，落地、取消或死亡后自动使用普通设置，不改写移动组件的持久参数。
+普通格挡：不掉血、不击飞，沿同一径向退步250cm/.35秒，遇墙截短。
+右键/左键弹反：在触地这一真实接触上判定，保留专属Boss退步反应或原精防Counter。此时地面冲击已经发生，因此保留同帧的地面特效/音效，不在稍后再次爆炸。
+下砸精防窗口1.20～1.42秒；右键同中心1.5倍扩展。手势接触时间由真实动画/移动求解决定，60FPS渲染记录为约1.2667秒。
+GroundImpactScale=.55、Volume=1、CameraStrength=1.5、CameraRadius=1000cm。震屏.24秒，快速起峰并衰减，仍使用现有相机的渲染层；不改输入旋转、不把震屏当成精防演出所有权。
+
+玩家防御后摇
+DA_SamuraiCombatConfig.GuardMinimumActionSeconds=.12（原.16）：保留右键连按复用动作的保护，不刷新被复用动作的弹反窗口。
+松开右键仍立即失去防御资格；起手保护结束进入Recovery后，移动、普攻、技能、再次格挡可接续，不强制等整段尾动画。
+左键精防的Active窗口不变。进入Recovery后保留DefenseRecoveryCancelSeconds=.045秒短收势，随后允许移动、普攻、技能、回格挡；提前的显式输入可以缓存。保持右键时，在精防后摇中再次点左键会缓存下一次精防，不会误派生普攻；没有新的显式输入时及时回到格挡。
+闪避沿用原有即时取消规则。成功精防Counter的前摇/打击段仍保持原有动作保护，后摇已有的移动取消保留。
+
+迁移与调参
+Scripts/SamuraiEnemy/tune_boris_exchange.py：-SamuraiApplyEnemyAssets -SamuraiApplyBorisExchange -SamuraiApplyBorisPresentation。
+仅写项目自有资产，修改前备份在Saved/CodexEnemy/ExchangeBackups；版本标签避免再次执行覆盖后续人工调参。Paragon原始动画不改写。
+逐招调节仍在Move DataAsset与对应Montage中完成；十连击每一击的Hit/Precision通知都可以独立编辑。
+新的GroundImpactSocket/FistRadius/DamageRadius是实际触地与冲击范围设置。调整动作时同步检查Landing Impact检测起点和精防窗口，不能单独拖动特效时间来制造假接触。
+
+参考
+Epic：Animation Slots，Upper Body Slot + 骨骼遮罩，并让基础步态持续更新。
+https://dev.epicgames.com/documentation/unreal-engine/animation-slots-in-unreal-engine?lang=en-US
+Epic：Using Layered Animations，移动下半身与上半身动作同时求解。
+https://dev.epicgames.com/documentation/en-us/unreal-engine/using-layered-animations-in-unreal-engine
+实现复用项目玩家格挡反应槽的原生骨骼遮罩方式，基础步态每帧只评估一次；没有并行推进两份跑步时钟。
+
+验证入口
+RunEnemyValidation.ps1：六个根运动/原地招式的真实接触、三种防御、墙面、空挥、免伤、根运动与取消回归；移动连击另用导航场景。
+RunGuardValidation.ps1：原精防派生与相机、输入所有权；新增检查左键空弹后及时返回格挡。
+RunBorisMovingComboValidation.ps1：600cm实际导航接近、UpperBody蒙太奇与腿部跑步并行、左右拳独立接触、十个1.5倍窗口、自然完成以及同期限恢复游弋。
+RunBorisExchangeSlamValidation.ps1：有声渲染四种防御结果，核对拳/地面中心、径向击飞、实际音频、相机和反应姿态。抓帧只用于画面复核，不代表性能测试。
+
+本次验收记录
+Development Editor构建通过。敌人原生30/60/120Hz各1308项；防御及连续精防输入30/60/120Hz各115项；移动十连击20项；下砸四结果有声渲染51项，合计4340项、0失败。保存资产另经独立只读审计，确认七招列表、十击窗口、实际冷却和参数未被PIE测试覆盖。
+十连击600cm起招，左右爪各自实际接触，第3～10击共8次普通格挡；额外恢复计时实测.65秒，期间真实游弋。下砸拳落点触发源时间1.2668秒；实测径向飞行458.44cm、升高178.58cm，普通格挡退步250.07cm；地面冲击相机渲染位移峰值6.85cm，随后归零。
+根运动/真实接触回归在空中减速调整后运行；最终连续精防缓存调整另经三种帧率Guard回归。移动连击和防御画面在这两项仅影响玩家恢复/未防御击飞的调整前核对；下砸未防御画面已使用最终空中减速。抓帧不用于性能比较。
+汇总及报告/资产哈希：Saved/CodexEnemy/boris-exchange-summary.json。画面：Docs/Screenshots/BorisExchange_Results.jpg。
+
+后续修订（2026-11-15）
+玩家普通受击、落地动作取消、格挡退步与镜头、下砸追踪的当前规则见《玩家受击取消与下砸追踪.txt》。上面的验收数字保留为本轮历史记录；当前普通格挡为55cm/.18秒，落地闪避立即取消、其他动作延迟.18秒，下砸腾空阶段可平滑修正水平位移。十连击右键弹反继续下一击、左键精准弹反打断整套的规则保留。

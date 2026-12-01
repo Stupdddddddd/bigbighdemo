@@ -1,38 +1,186 @@
 镜头构图与项目初始化
-更新：2026-11-12
+更新：2026-11-13
 
-本轮镜头
-参考低机位仰拍、前后景尺度差及侧向构图，保留横屏战斗可读性。
-玩家在画面左侧、被挑起目标在右侧；刀刃与腾空轮廓有独立空间。
-不直接照搬静态插画的倾斜地平线，动态镜头保留水平稳定和原有平滑切换。
-自由视角FOV从84提高到94度；锁定FOV独立保持86度，精防接触镜头81度。
-挑飞横向机位从后340/右185改为后300/右300cm，水平距离约387→424cm。
-机位起始高度55→35cm，跟随角色升高的比例30%→12%，仰拍感更明显。
-挑飞FOV为88度，瞄准点为玩家和目标胸口的中间位置。
-下劈基础镜距430→460cm；命中推进90→70cm，给特写保留更多空间。
-仍使用75毫秒局部顿帧、轻震与0.09/0.09/0.36秒的推近/停留/恢复节奏。
-只在实际有效命中时触发冲击，不因空挥或多个目标叠加。
+本轮命中反馈、落地反弹与镜距调整
+下劈镜头水平距离由375cm调整为440cm，命中请求推近由70cm调整为55cm；上挑145/100/28cm低机位、广角、Dutch和既有动作倍率保持不变。目的是给下劈近景留出空间，同时保留真实命中后的短顿帧、轻震和受限推进。
+精防接触停顿由0.22秒缩至0.085真实秒，原地图连续真实输入PIE实测精防到派生0.100秒。派生开始立即取得瞄准权重，只由AerialCounterWeight负责镜头淡入，保留CachedView起始机位、真实角速度限制、碰撞、0.45秒有限退场与输入释放。
+
+新增SamuraiCombatFeedbackComponent负责纯表现。Slam实际造成有限且大于0的生命值损失、动作序号仍有效时，才显示刀刃外侧30%的冷白拖尾、局部小火花与短闪点，并触发金属命中声。刀身轨迹在命中前只缓存，空挥、免伤、无伤害不会显示命中特效；同一次Counter的主命中反馈只触发一次。
+拖尾默认存续0.22真实秒，使用近0.09源秒轨迹与125cm弧长限制；局部接触粒片约0.16秒，脚边尘屑约0.30秒。网格采用世界坐标、深度测试与受限尺寸，不使用全屏闪白、烟墙或新增灯光。材质和声音均位于/Game/SamuraiCombat/Feedback，声音由项目脚本原创合成；有声PIE已确认有效音频设备上两个AudioComponent均进入is_playing，证据不限于请求计数，但尚未完成人工听审与混音验收。
+反馈在帧末TG_PostUpdateWork更新，保留骨骼网格依赖，不再依赖可开关的WeaponTrace更新，避免干扰动画通知当帧开启的刀刃扫描。
+
+被成功下砸的目标只有在胶囊扫掠真正接触可站立地面后，才触发脚边小尘屑、砸地声和短反弹：默认反弹高36cm，沿受击方向退开55cm，持续0.30秒。反弹仍通过扫掠处理地面、墙体与低天花板；第二次落地不重复触发同一次砸地反馈。
+已经确认的Slam进入Recovery后，即使玩家恢复移动或进入下一动作，受击目标仍完成扫掠落地与反弹。落地回执按动作序号与实际受击目标独立保存，最多等待3真实秒；死亡、未确认下劈或失效回调不会补发落地特效。
+
+本轮新增调参入口
+/Game/SamuraiCombat/DA_SamuraiCombatConfig：Defense.PrecisionHoldSeconds = 0.085s。
+玩家CombatFeedback组件（Samurai | Feedback）：TrailLifetime = 0.22s，ImpactVolume = 0.8，GroundVolume = 0.6；TrailMaterialAsset、SoftMaterialAsset、ImpactSoundAsset、GroundSoundAsset可替换资源。拖尾外侧比例、125cm弧长、火花数量和粒片尺寸目前在SamuraiCombatFeedbackComponent.cpp中调整。
+受击目标SamuraiAirborneReactionComponent（Samurai | Airborne Reaction | Ground Impact）：GroundReboundHeight = 36cm，GroundReboundDistance = 55cm，GroundReboundSeconds = 0.30s。
+玩家SamuraiCamera组件：AerialCounterDistance = 440cm，SlamPushInDistance = 55cm；完整镜头参数见后文当前调参表。
+资产生成/维护脚本：Scripts/SamuraiCombat/author_combat_feedback.py；默认只审计资源，显式-SamuraiApplyCombatFeedbackAssets才创建或更新项目自有材质、音效与精防停顿配置。
+
+本轮验证状态
+Development Editor构建通过；30/60/120Hz Guard各111项、原地图有声真实输入PIE82项、Camera6项、Airborne60Hz既有20项，合计441项检查通过、0失败。Airborne验证覆盖胶囊扫掠、墙体、低天花板与角色移动状态恢复。最终表现位置修正后再次构建成功，60Hz Guard111项与有声Contact30项复测通过。
+正式PIE实测：精防到派生0.100秒；根运动最高304.58cm；顶点到首次Slam实际扣血0.283秒；Launch+Slam合计伤害66，Slam伤害40。上挑核心source0.44–0.72仍展示0.617真实秒、最低倍率0.45，下降最高倍率1.9、最大实际下降速度1275.5cm/s。
+镜头全程最大实际角速245.85度/秒，保持原260判据；命中前采样构图距离约487cm，命中有效推进55cm。请求75ms顿帧的观测区间为67–100ms，差异受逐帧采样分辨率影响。目标实际反弹高36cm、水平退开约52cm，最终距离由真实扫掠与接触决定。
+金属命中与砸地两个AudioComponent均在有效设备上实测is_playing，不只是播放请求计数；尚未人工听音或完成混音验收。
+Contact与GroundImpact独立截图均直接读取指定PIE视口，各30项检查和视觉复核通过。命中后约50ms的Contact画面可见冷白窄尾迹、暖色局部闪点与火花，角色和刀身保持清晰；GroundImpact画面确认小尘屑位于目标脚部外侧。特效尺寸受限并保留深度测试，不遮住整个角色或铺满屏幕。最终截图：Docs/Screenshots/CounterContactFeedback.png与CounterGroundFeedback.png。GroundImpact为目标砸地，Ground为原有起跳前低机位截图。
+有效Slam提交点绑定落地订阅，避免旧落地批次过期时移除新动作订阅；该修复已包含在最新完整Guard与有声PIE复测中。已知训练柱体初始重叠时，火花锚点投到朝向攻击者的可视表面，仅调整表现位置，实际伤害、碰撞和声音位置均保留。更早轮次的通过数和速度数据继续保留在下方历史记录中。
+
+此前下劈速度与力度调整（375cm/70cm镜头历史基线）
+调整前的连续真实输入PIE中，最高点至第一次Slam扣血用时0.422秒；下落时镜头同时上升并拉远，进一步削弱了画面里的下降速度。
+本轮采用“慢上挑、快下降、接触短停、顺势收招”的节奏。原始根运动轨迹、实际刀身扫描和命中伤害保留，改变的是接触前下降片段消耗的真实时间。
+上挑慢段与下降快段共用一份动作时钟和原倍率快照，玩家及同一次实际挑飞的目标同步；进入有效下劈扫描前恢复原倍率，真实命中再由原有独立短顿帧接管。
+镜头在快速下降前提前转到浅俯视，下降阶段维持较稳定的地面高度参照，让角色在画面中真正下坠；接触后才继续下跟，避免整个下降过程都在升高、绕拍、拉远。
+75毫秒命中顿帧、受限轻震和70cm请求压近继续只在实际扣血时触发；镜头退出仍使用0.45真实秒平滑恢复，完成前不接收玩家转镜输入。
+
+方法依据（原始开发者资料；具体倍率和时间来自本Demo测量，并非资料中的通用最优值）：
+Mariel Cartwright，GDC 2014《Powerful and Effective Animation for 2D/3D Games》：用准备与快速动作的对比突出关键姿势，压缩冗余中间过程；第37–39页展示过于均匀的动作节奏如何削弱冲击。
+https://media.gdcvault.com/gdcchina14/presentations/833784_MarielCartwright_PowerfulAndEffective_EN.pdf
+Eric Undersander，《The Sticky Collision Beam》，Game Developer 2011-09，第10页：相机精确追随会削弱角色运动的感知，适度保留画面内位移有助于表现快速运动。
+https://media.gdcvault.com/GD_Mag_Archives/GDM_September_2011.pdf#page=10
+Lin等，2022《What Features Influence Impact Feel?》：对玩家评论与16款游戏的分析支持顿帧、声画同步和相机协同的重要性；这不是证明某个固定参数最佳的对照实验。
+https://arxiv.org/html/2208.06155v3
+
+当前镜头构图
+本节记录当前C++实现与默认参数；逐轮实机验证单独记录于后文。
+构图目标是近处玩家占据左前景、较远的被挑飞敌人位于右侧，通过透视形成前后景尺度差。
+上挑采用90度广角和低机位；近景优先表现玩家，不再用双方全身与整把武器的包围盒把镜头一律拉远。
+展开和下劈阶段逐步恢复双方与落地点的空间关系。自由视角FOV仍为94度，锁定86度，精防接触镜头81度。
+
+低机位使用独立的世界坐标位置：初始位于玩家脚部参考点后145cm、右100cm、起始地面上方28cm。
+前后左右以Counter开始时的朝向为参考，随玩家的水平根运动移动；镜头Z单独在世界空间平滑。
+机位与瞄准朝向分别计算，朝向限速不会通过重新计算整条相机臂把低机位抬高。
+水平轨道仍与限速后的Yaw协调，避免从反向视角进入时机位和观察方向错位。
+近景瞄准从玩家脚部上方104cm出发，向参考轴右侧偏35cm，并加入22%的双方胸口差向量。
+追击特写独占镜头方向：鼠标、右摇杆、回正、锁定开关及切换目标输入均直接丢弃，不记录到输入宽限时间，也不积累待恢复。
+演出开始清除旧回正状态与旧手动转镜宽限；系统仍可清理失效目标。进入Recovery即使用0.45秒五次平滑曲线回到普通视角，不再等完整3.1667秒动画结束；已经确认的命中推进按原真实时间包络结束，随后仅响应新输入。死亡或立即重置立即解锁。
+
+以下时间均为动画源时间source秒，不是实际经过的秒数；播放倍率会改变真实持续时间，命中顿帧也不会跳过动画时间窗。
+0.37–0.45：镜头从初始低位平滑过渡为跟随脚部升高，高度跟随比例从0增加到1，避免玩家腾空后缩成远处小轮廓。
+0.54–0.70：配合上举姿势，瞄准点额外抬高34cm，水平镜距平滑增加到1.12倍，视角90→100度，避免延长展示后刀尖越出顶边；世界高度仍按脚部低位跟随。
+0.76–0.96：近景向空间展开，后退距离145→200cm，右侧距离100→220cm，高度跟随比例维持1，避免先下沉再抬起；FOV由上举构图的100→96度；瞄准点向双方胸口之间过渡。
+0.72–1.04：在快速下降前开始转场，目标浅俯角-12度；默认水平距离440cm、镜头位于起跳地面上方400cm。沿用220度/秒俯仰限速，不用更快甩镜追赶加速后的动作。
+下降机位与瞄准高度锚定世界空间，水平只跟随玩家位移的50%；角色从画面上方向下穿过视野，镜头不再随双方中心抬高并不断拉远。真实头、双脚、刀身与目标构图需要时才水平退让；取消强制把地面与整个玩家胶囊同时装入画面的宽景约束。
+1.14–1.30：随落地过程平滑转到-22度，重新跟随70%的脚部下降。跟拍略早于接触建立，避免下劈压近时整只靴子贴到画面底边；脚部构图安全余量使用28cm，包含踝点以外的鞋尖轮廓。镜头视角仍在source 0.72–0.90过渡到96度，1.18–1.34平滑回到84度，变焦与落地跟拍时间独立。
+这段视角变化属于动作构图，空挥也可播放；顿帧、震屏与55cm请求命中推进仍只由真实Slam扣血确认。
+0.37–0.45的起跳跟随区间目前写在C++中；展开与下劈区间有对应组件参数。
+
+上挑增加有意的-10度Dutch倾斜：source 0.05–0.22缓入、0.70–0.88缓出，再以0.04秒半衰期平滑。回正随新的快速下降提前，避免在下劈接触前残留明显倾斜。
+Dutch只加入最终渲染视图，不写入ControlRotation；移动、瞄准与闪避的控制参考系Roll始终为0。
+这段倾斜使用平滑包络，没有随机抖动；下劈、恢复与退出时回到水平，特写期间玩家输入不会削弱这段构图。
+所有机位位移、命中推进与轻震均经过最终相机球扫掠，墙体可以缩短实际镜距。
+
+上挑首次真实命中并成功挑飞后启用专属局部缓速：源时间0.40–0.76，缓入/缓出各0.04源秒，平台倍率0.45。
+玩家及同一次Counter实际挑飞的敌人同步变速；武器扫描和阶段事件仍跟随同一动画源时间，空挥不触发缓速。
+这一段用连续慢动作延长低位仰视。source 0.76–0.78回到基准速度，0.78–1.14进入最高1.9倍的快速下降，两端各0.04源秒平滑过渡；1.14以后恢复基准倍率，1.19才开启实际Slam扫描。
+两段共用一个CounterActionClock：只快照一次玩家和实际挑飞目标进入前的倍率，按同一源时间推进动画、根运动和受击运动。
+快速段结束点还会自动限制到实际最早Slam通知前0.05源秒，并按当前帧长度限制额外加速，避免低帧率的一步加速越过安全边界。
+普通F、未成功挑飞的空挥和全局时间不受影响；结束、取消、死亡、外部系统接管倍率、超时均释放自己的倍率，Slam顿帧在清除整条动作时钟后快照原倍率。
+
+真实下劈有效命中保留75毫秒局部顿帧、轻震，以及0.09/0.09/0.36秒的推近/停留/恢复节奏。
+请求推近55cm，实际距离再按相机臂的20%、角色净空、真实头脚与刀身的画面余量及碰撞结果限制，避免浅俯视压近时裁掉脚或刀；不追加第二次FOV冲击。
+冲击由真实扣血确认，空挥不触发，同次Counter命中多个目标也不会叠加冲击。
 
 调参
 BP_SamuraiCharacter的SamuraiCamera组件：
 Free.BaseFOV = 94
 Focus.FocusFOV = 86
-Aerial Counter | Lift.AerialLiftBack = 300cm
-Aerial Counter | Lift.AerialLiftRight = 300cm
-Aerial Counter | Lift.AerialLiftGroundHeight = 35cm
-Aerial Counter | Lift.AerialLiftHeightFollow = 0.12
-Aerial Counter | Lift.AerialLiftFOV = 88
-Aerial Counter | Lift.AerialLiftTargetWeight = 0.50
-Aerial Counter.AerialCounterDistance = 460cm
-Aerial Counter.AerialCounterPivotLift = 40cm
-Impact | Slam.SlamPushInDistance = 70cm
+Combat.PrecisionDefenseFOV = 81
+Aerial Counter | Lift.AerialLiftBack = 145cm
+Aerial Counter | Lift.AerialLiftRight = 100cm
+Aerial Counter | Lift.AerialLiftGroundHeight = 28cm
+Aerial Counter | Lift.AerialLiftHeightFollow = 0（起始跟随比例；0.37–0.45由代码平滑增加到1）
+Aerial Counter | Lift.AerialLiftFOV = 90
+Aerial Counter | Lift.AerialLiftTargetWeight = 0.22
+Aerial Counter | Lift.AerialLiftAimRight = 35cm
+Aerial Counter | Lift.AerialLiftDutchAngle = -10度（仅渲染；可调范围-12至0度）
+Aerial Counter | Lift.AerialOverheadAimLift = 34cm
+Aerial Counter | Lift.AerialOverheadDollyScale = 1.12
+Aerial Counter | Lift.AerialOverheadFOV = 100
+Aerial Counter | Lift.AerialRevealStartSource = 0.76s
+Aerial Counter | Lift.AerialRevealEndSource = 0.96s
+Aerial Counter | Lift.AerialRevealBack = 200cm
+Aerial Counter | Lift.AerialRevealRight = 220cm
+Aerial Counter | Lift.AerialRevealHeightFollow = 1.0
+Aerial Counter | Lift.AerialRevealFOV = 96
+Aerial Counter | Lift.AerialCraneStartSource = 0.72s
+Aerial Counter | Lift.AerialCraneEndSource = 1.04s
+Aerial Counter.AerialCounterDistance = 440cm（下降阶段水平距离）
+Aerial Counter.AerialCounterMaximumDistance = 900cm
+Aerial Counter.AerialCounterFOV = 84
+Aerial Counter.AerialCounterSlamPitch = -22度
+Aerial Counter | Descent.AerialDiveFOV = 96
+Aerial Counter | Descent.AerialDiveLensStartSource = 0.72s
+Aerial Counter | Descent.AerialDiveLensFullSource = 0.90s
+Aerial Counter | Descent.AerialDiveLensReleaseSource = 1.18s
+Aerial Counter | Descent.AerialDiveLensEndSource = 1.34s
+Aerial Counter | Descent.AerialDiveEyeHeight = 400cm
+Aerial Counter | Descent.AerialDivePitch = -12度
+Aerial Counter | Descent.AerialDivePlanarFollow = 0.5
+Aerial Counter | Descent.AerialDiveLandingFollow = 0.7
+Aerial Counter | Descent.AerialDiveLandingStartSource = 1.14s
+Aerial Counter | Descent.AerialDiveLandingEndSource = 1.30s
+Aerial Counter.AerialExitSeconds = 0.45s（从进入Recovery开始退场）
+Impact | Slam.SlamPushInDistance = 55cm
+Impact | Slam.SlamPushInAttackSeconds = 0.09s
+Impact | Slam.SlamPushInHoldSeconds = 0.09s
+Impact | Slam.SlamPushInRecoverySeconds = 0.36s
 
-验证
+缓速在 /Game/SamuraiCombat/DA_SamuraiCombatConfig 的 Counter 动作配置里调整：
+Counter | Hero Beat.CounterHeroBeatStartSource = 0.40s
+Counter | Hero Beat.CounterHeroBeatEndSource = 0.76s
+Counter | Hero Beat.CounterHeroBeatRampSource = 0.04s
+Counter | Hero Beat.CounterHeroBeatMinimumScale = 0.45
+Counter | Hero Beat.CounterHeroBeatMaximumRealSeconds = 2.5s（异常兜底，不是正常持续时长）
+Counter | Descent.CounterDescentBoostStartSource = 0.78s
+Counter | Descent.CounterDescentBoostEndSource = 1.14s（运行时不晚于实际首个Slam通知前0.05源秒）
+Counter | Descent.CounterDescentBoostRampSource = 0.04s
+Counter | Descent.CounterDescentBoostMaximumScale = 1.9
+Hero最低倍率设为1只关闭慢段；Descent最高倍率设为1只关闭快段。两段可独立调整。
+
+先用Back、Right和GroundHeight调整前景机位，再用TargetWeight与AimRight控制主体位置；FOV与展开阶段参数配合调整空间感。
+上面的数值为当前C++默认值。若蓝图组件已有显式覆盖，以该实例显示值为准；修改后应在实际Play中检查。
+
+此前快速下劈验证（375cm/70cm，新增反馈层之前）
+Development Editor编译通过；30/60/120Hz Guard各103项、原地图真实输入PIE74项、Camera6项全部通过，共389项。
+同一真实输入路径中，顶点至第一次Slam实际扣血从0.4219秒降为0.2833秒，减少32.8%；最大实际下降速度由858.6增至1275.5cm/s，约提高49%。速度使用世界位移差除以真实时间差，未把受倍率影响的CMC内部Velocity误当作最终实速。
+源0.78–1.14加速片段实际用时0.2083秒；真实头部屏幕下移速度峰值802.4→1404.2px/s，包含姿势和镜头运动，只作为画面运动量的辅助指标。
+固定步长30/60/120Hz的顶点至首次Slam耗时分别0.300/0.2833/0.275秒；每次仍为1次Launch和1次Slam，首个Slam伤害40，总伤害66，命中发生时加速已清除且真实武器扫描处于Slam组。
+上挑核心source0.44–0.72依旧展示0.617真实秒，最低倍率0.45；下劈前source1.177的实际镜头为-12.03度、FOV96.22、起跳地面上方398.98cm。没有为提速提高原角速限制，全程实测最大245.73度/秒；source1.05后残余Dutch最多0.656度。
+75ms请求顿帧在本次采样中持续区间为67–100ms（受帧采样分辨率影响）；玩家/目标位移仅1.79/0.04cm，峰值有效推进70cm。空挥无反馈，取消可恢复双方原有0.7倍率。
+后摇阶段平滑恢复镜头，本次source1.812释放控制；新鼠标输入产生期望的0.084度变化，无积压。固定步长验证是行为一致性检查，不代表硬件性能。
+独立Descent/Slam截图各通过26项真实输入检查，见Docs/Screenshots/CounterFastDescent.png和CounterFastSlam.png。落地镜头经过实际整靴轮廓复核，避免只检查踝骨坐标导致鞋尖被裁切；最终Slam截图仍保留69.75cm有效推进。
+
+上一轮下劈衔接验证（下降仍为1倍速的基线）
+Development Editor编译通过；30/60/120Hz Guard各92项、原地图真实输入PIE69项、Camera6项全部通过，共351项，另有Descent/Slam两次各26项截图检查。
+实际命中前source1.177：实际俯角-29.64度、FOV92.11度、镜头在角色中心上方285.45cm；主转场已在接触前到位，不在顿帧期间补做大幅俯转。
+上挑核心仰视依旧约0.6真实秒，最低倍率0.45；实际Launch+Slam伤害仍为66。
+保持75ms请求顿帧、3cm/0.45度轻震及70cm请求推进；未命中时反馈严格为0，命中后推进完整按原真实时间包络播放。
+Recovery内仍在特写尾部时拒绝输入；本次实测source1.836解除镜头锁，未等3.1667秒完整后摇；新鼠标立即生效、无积压，并验证移动可以取消仍在播放的后摇。
+独立下落截图source1.061：实际俯角-19.47度，下降速度-534.25cm/s，此时Slam计数仍为0。图片见Docs/Screenshots/CounterDescent.png与CounterSlamTransition.png。
+全程最大实测角速度233.61度/秒，低于原有260判据；所有平移仍经最终球扫掠。
+
+上一轮缓速与输入锁验证
+Development Editor完整编译通过；30/60/120Hz Guard各88项、原地图真实输入PIE 66项、Camera自动测试6项全部通过，共336项（另有26项独立截图检查）。
+真实输入PIE连续8组Mouse2D/R/MMB/Q/E命令不能接管追击特写；有限退出结束后，新鼠标输入立即生效，停止后无积压漂移。
+输入期望按实际Mouse2D轴灵敏度0.07和角色MouseSensitivity 0.12共同计算；未修改产品输入灵敏度。
+上挑核心源片段0.44–0.72实测展示0.617真实秒，最低倍率0.45，玩家与敌人同步。
+真实武器扫描产生一次Launch及一次Slam，累计伤害66，与原配置一致；空挥不触发缓速，取消恢复双方原有非1倍率。
+有限退出实际约0.45秒，镜头阶段权重、输入锁与演出状态同时释放。
+起跳前低位实际距起跳平面29.91–33.40cm；起跳后保持脚部低位跟随。ControlRotation.Roll始终为0。
+保留碰撞检测、下劈真实命中短顿帧/70cm请求推进及取消/死亡清理；最大实测镜头角速度226.91度/秒。
+本轮独立上举截图：Docs/Screenshots/CounterHeroBeat.png，经过26项真实输入截图检查，刀尖和完整人体在视野内。
+截图与连续命中验证分开运行，避免图像读回影响帧时间；骨点屏高不等同于包含手臂/刀身的完整轮廓。
+
+上一轮近景版本基线：30/60/120Hz Guard各80项、PIE57项、Camera6项，共303项；CounterLiftForeground.png/CounterSlamForeground.png保留该版截图。
+
+上一版验证记录（以下结果与截图属于改用本轮近景机位和Dutch之前，不代表本轮已经通过）：
 Development Editor编译通过。
 60Hz Guard 76项、原地图真实输入PIE 53项、30/60/120Hz Tracking各20项、Camera 6项通过，共195项自动检查。
 实际未锁定FOV读取为94度；实际腾空阶段FOV约88度。
 独立Lift和Apex截图已检查，实际玩家左、目标右且刀刃轮廓完整。
-截图位于Docs/Screenshots；独立截图不与连续命中验证混跑，避免读回图像影响帧时间。
+上一版截图位于Docs/Screenshots；独立截图不与连续命中验证混跑，避免读回图像影响帧时间。
 视觉截图模式通过正常WASD靠近到260cm；完整PIE保持原有285cm测试距离与全部伤害检查。
 
 仓库

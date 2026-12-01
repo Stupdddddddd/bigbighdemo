@@ -1,0 +1,57 @@
+Just：自动转向、高能量顿帧与霸体
+当前版本补充：旧第四段的原地眩晕与命中回能，已由远距离击飞、成功起手清空全部能量且不返能替代，以同目录 Just终结击飞与能量消耗.txt 为准。第四段保留攻击与视觉快照，并有覆盖全程、能抵抗下砸的独立霸体；正常扣血、死亡照常，主动取消或动作结束即解除。普通高能量霸体仍按实时档位判断，仍会被下砸打断。新生和“再战”初始能量为一格（默认约 33.3333 / 100），恰好一格按中档处理。下列验证计数属于历史版本，本轮新规则待验证。
+更新：2026-12-01
+历史状态：Development Editor / Win64 编译成功，资产迁移完成。60 Hz 专项 22 场景 / 316 项，原有机制 60 Hz 回归 19 场景 / 269 项，30 Hz 重点 6 场景 / 106 项，合计 47 场景、691 项检查通过，0 失败。
+
+一、攻击自动朝向
+普通攻击、第四段、技能及反击在动作开始时选定一个有效目标，并按该动作序号管理，避免每帧重新择敌造成抽动。
+优先级：既有反击目标、玩家主动锁定目标、第四段上一击实际命中的目标、前方辅助范围内最近的敌人。
+无锁定辅助范围默认 700 cm，搜索方向左右各 60°；玩家有移动输入时用输入方向作为搜索朝向，否则用角色前方。主动锁定默认允许 1600 cm。
+目标须存活、可见且无遮挡，普通目标高度差默认不超过 250 cm；反击沿用更大的空中高度范围。失效目标不在同一动作中改选另一只敌人。
+锁定与反击在开始时对准目标；其他辅助目标在准备阶段以默认 540°/秒调整。普通招式只追踪准备阶段前 0.18 秒；进入攻击阶段后固定朝向。第四段沿用其前 80% 起手修正时段。
+参数在玩家 SamuraiAttackFacingComponent；逐招第四段修正参数在 DA_SamuraiCombatConfig 的 Light4。
+这套机制参考本地齐格飞 PrepareFacing/AssistTarget 的起手选敌与短时修正，并增加本项目的存活、视线、动作序号及反击目标检查。
+
+二、高能量顿帧
+动作开始时快照能量档位及是否由 Just 衔接进入。高档是当前 MaxEnergy 的 2/3 及以上。
+高档真实命中时，采用完整暂停而非低播放速率：当前攻击蒙太奇停止推进，受击者动画同时冻结，输入与镜头继续运行。暂停到期恢复各自原有状态。
+只有正伤害且已经去重的真实命中触发顿帧；取消、死亡、实例替换和关卡结束必须释放本系统持有的暂停，不能恢复另一动作的实例。
+高档参数位于 /Game/SamuraiCombat/Energy/DA_SamuraiEnergy：
+  HighFirstHitStopSeconds = 0.20：Light1。
+  HighOrdinaryHitStopSeconds = 0.15：普通衔接进入的 Light2/3。
+  HighJustHitStopSeconds = 0.25：通过已确认 Just 进入的 Light2/3。
+  HighFinisherHitStopSeconds = 0.38：三连 Just 解锁的 Light4 收尾斩。
+是否由 Just 进入使用独立动作快照，不根据能量奖励倍率推断。修改奖励倍率不会改变顿帧分支。
+中档保留 JustHitPauseSeconds = 0.13、JustHitPauseRate = 0.04 的短暂慢放；低档维持原有轻顿帧。
+本项目 Just 仍要求在真实命中的顿帧期间新按左键；不把提前预输入、空挥或顿帧结束后的输入追认为 Just。连续确认、奖励和第四段资格沿用既有规则。
+
+三、参考工程的准确来源与适配边界
+参考工程：D:/UNREAL PROJECT/GrandBlueFantasyDemo。
+Source/GrandBlueFantasyDemo/SiegfriedRebuild/SGCombat.cpp:323–349 直接载入 Config/SGCombat.json；:158 使用 hits[].hitstop，源字段 HitStopSec 仅为数据出处记录。
+Config/SGCombat.json 的关键记录：
+  动作 100：hitstop 0.20（第 63 行），Perfect 0.450000–0.616666（第 138–140 行）。
+  普通动作 101、102：hitstop 0.15（第 260、445 行）。
+  Just 动作 111、112、113：hitstop 0.25（第 1006、1197、1434 行）。
+  全 Just 派生 150 的最后一次重击：hitstop 0.38（第 2869 行），作为本项目单次 Light4 收尾的对应值。
+参考不是所有招式统一 0.25 秒；其 170 为多段 Heavy，分别使用 0.20、0.10、0.10、0.25，不能视为单一收尾时长。
+SGCombat.cpp:1020 在命中后更新冻结剩余时间；:1228–1231 用 Montage_Pause 完整暂停；:1158–1162 依世界 DeltaTime 倒计时后 Montage_Resume。
+目标经 SGWorld.cpp:110–128 将同一时长传给 FrauxLabGameMode.cpp:95–96/121，以骨骼 GlobalAnimRateScale = 0 冻结。此路径没有全局时间膨胀或 Actor 时间膨胀。
+参考项目的 Just 资格来自动作时间 PerfectOpen–PerfectClose。暂停会冻结动作时钟，所以还存在暂停结束后的余留窗口，空挥也能 Just。本项目保留用户此前要求的“实际命中顿帧内输入”，未移植这部分宽泛资格。
+确认音与特效在 SGCombat.cpp:531、SGFighter.cpp:358 的输入接受事件立即触发；本项目继续使用已导入的 SW_JustSuccess / SW_JustFinish。
+
+四、高能量霸体
+霸体按伤害结算时的实时能量档位判断；存活且处于高档时生效，降到高档以下即失效。它与攻击开始时的顿帧档位快照分别管理。
+敌方攻击仍正常扣血，高档既有 25% 额外受伤仍生效；死亡仍优先处理。霸体阻止普通受击动画、后退和击飞倒地打断当前操作，保留接触音效、特效、震屏等反馈。
+唯一破霸体例外为已有 Boris 下砸 DA_Boris_LeapSlam：使用 AM_Boris_UltimateSlam / AS_Boris_Ultimate_RM，源动作为 Ultimate_LSA。命中后仍按该招原有击飞倒地规则处理。
+招式数据字段 bBreaksHighEnergyArmor 只有 LeapSlam 为 true；Probe、DoubleClaw、MarchingFlurry、HeavyClaw、LowGrab、Pounce 均为 false。
+格挡与弹反仍优先按既有防御判定结算；零能量普通格挡失效，成功弹反奖励及已确认格挡的击退规则不变。
+
+五、资产迁移与验证
+脚本：Scripts/SamuraiCombat/author_just_refinement.py。
+运行需新模块包含上述字段，并显式指定 -SamuraiApplyJustRefinement。缺少开关只读取检查与写报告，不保存资产。
+脚本只迁移 4 个高档顿帧字段及 7 个 Boris 招式的破霸体标记；不会修改中档参数、动作时间线或供应商动画。
+写入前备份原包和伴随数据并校验哈希；用 SamuraiJustRefinement 元数据标记版本，避免重跑覆盖后续调参。
+结果：Saved/CodexCombat/just-refinement-assets.json；备份：Saved/CodexCombat/JustRefinementBackups。
+已实战验证：侧前方辅助、搜索锥外不误选、锁定侧面及背后目标、完整暂停与释放、普通/Just 不同时长、暂停末段输入、跨档、普攻/飞扑/掏爪/十连击霸体、下砸破霸体、致死伤害、取消及死亡再战清理。冻结期间 Boris 位移与状态计时增量均为 0；第四段解除完整顿帧后，眩晕继续约 1.1 秒。
+30 Hz 模拟控制台按键有两帧派发延迟，验证器提前调度并检查真实接受时间；三次 Just 在本机实际窗口 83.33%、93.33%、93.33% 处确认，剩余约 33/17/17 毫秒。游戏窗口逻辑未为测试增加宽限。
+报告：Saved/CodexEnemy/just-refinement-60.json、just-refinement-30.json、just-combat-60.json。汇总：Saved/CodexEnemy/just-refinement-summary.json，生成脚本 Scripts/SamuraiCombat/summarize_just_refinement.py。汇总记录当前 DLL、构建及迁移资产哈希；后续测试脚本的 30 Hz 调度修改单独标注，不将当前脚本哈希冒充早先运行时快照。

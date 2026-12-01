@@ -10,9 +10,20 @@ class UInputAction;
 class UInputMappingContext;
 class UAbilitySystemComponent;
 class USamuraiCombatComponent;
+class USamuraiCombatFeedbackComponent;
+class USamuraiCombatAudioComponent;
+class USamuraiJustComponent;
+class USamuraiIncomingHitFeedbackComponent;
+class USamuraiWeaponImpactComponent;
+class USamuraiEnergyComponent;
+class USamuraiPrecisionFeedbackComponent;
+class USamuraiAttackHitPauseComponent;
+class USamuraiAttackFacingComponent;
 class USamuraiCombatAttributeSet;
 class USamuraiWeaponTraceComponent;
 class UStaticMeshComponent;
+class UAnimSequence;
+class UAnimMontage;
 struct FInputActionValue;
 
 /** Independent third-person template character. Movement owns the capsule; animation follows it. */
@@ -31,6 +42,15 @@ public:
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Combat") TObjectPtr<UAbilitySystemComponent> AbilitySystem;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Combat") TObjectPtr<USamuraiCombatComponent> Combat;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Combat") TObjectPtr<USamuraiCombatFeedbackComponent> CombatFeedback;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Combat") TObjectPtr<USamuraiCombatAudioComponent> CombatAudio;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Combat") TObjectPtr<USamuraiJustComponent> JustCombat;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Combat") TObjectPtr<USamuraiIncomingHitFeedbackComponent> IncomingHitFeedback;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Combat") TObjectPtr<USamuraiWeaponImpactComponent> WeaponImpact;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Combat") TObjectPtr<USamuraiEnergyComponent> Energy;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Combat") TObjectPtr<USamuraiPrecisionFeedbackComponent> PrecisionFeedback;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Combat") TObjectPtr<USamuraiAttackHitPauseComponent> AttackHitPause;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Combat") TObjectPtr<USamuraiAttackFacingComponent> AttackFacing;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Combat") TObjectPtr<USamuraiCombatAttributeSet> CombatAttributes;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Combat") TObjectPtr<USamuraiWeaponTraceComponent> WeaponTrace;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Combat") TObjectPtr<UStaticMeshComponent> WeaponMesh;
@@ -80,11 +100,17 @@ public:
     void SetMovementInput(FVector2D Value);
     UFUNCTION(BlueprintCallable, Category="Samurai|Input")
     void SetSprintHeld(bool bHeld);
+    UFUNCTION(BlueprintCallable, Category="Samurai|Input") void ToggleRunWalk();
+    void HandleCombatDeath();
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Samurai|Death") TObjectPtr<UAnimSequence> DeathAnimation;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Death") bool bPlayingDeath = false;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Samurai|Death") TObjectPtr<UAnimMontage> DeathMontage;
 
 protected:
     virtual void BeginPlay() override;
     virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 private:
+    bool bRunToggleEnabled = false;
     void CreateInputMapping();
     void AddInputMapping();
     void RemoveInputMapping();

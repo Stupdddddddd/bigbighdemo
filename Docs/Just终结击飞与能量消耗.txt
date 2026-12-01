@@ -1,0 +1,43 @@
+Just 第四段：远距离击飞与清空能量
+更新：2026-12-01；本轮初始一格能量与第四段全程独立霸体已完成编译、配置迁移及 60 Hz 专项验证，共 8 次场景运行、116 项检查通过，0 失败。
+上一轮历史验证：远击飞与清空能量版本 Development Editor / Win64 编译成功。60 Hz 完整 9 场景 / 134 项，30 Hz 重点 5 场景 / 96 项，共 14 次场景运行、230 项检查通过，0 失败。该结果不代替本轮独立霸体与初始能量验证。
+
+一、触发与能量
+玩家新生和点击“再战”后均以一格能量开始，当前默认约 33.3333 / 100。GetTier 按能量单位比较：Third = MaxEnergy / 3，Energy >= Third 即中档，Energy >= Third * 2 即高档；避免先除以 MaxEnergy 再比较比例时的浮点误差将恰好一格误判为低档。
+仍需高能量档的前三段普攻各自真实命中，并分别在命中顿帧内重新点按左键，才获得一次 Light4。普通预输入、空挥、只按住左键、直接请求第四段均不会补发资格。
+第四段实际启动时清空当前全部能量。扣除位置在能力成功播放蒙太奇、取得该蒙太奇实例之后，在进入 Windup 之前。动画未能启动时不扣；成功启动之后空挥、主动取消、死亡或强制结束均不退款。同一 ActionSerial 只扣一次。
+第四段命中不返还普攻能量；前三段原有回能与 Just 加成保留。计数可查看 Energy.FinisherSpendCount、TotalFinisherEnergySpent，便于区分取得资格和真正支付。
+
+二、扣空后的攻击与防御
+伤害、攻击速度、Just 档位在扣除前已按本次动作启动状态保存，因此已支付的第四段仍使用当时的攻击加成与完整命中顿帧。高档第四段顿帧为 0.38 秒。
+刀刃发光和拖尾通过 GetVisualTier 保留本次已支付第四段的档位；实际 GetTier 按当前能量计算。第四段结束、取消或死亡后不保留该视觉资格。
+能量条立即归零，普通格挡失效，普通高能量霸体和高档额外受伤倍率随实时能量结束。第四段另有与动作生命周期绑定的独立霸体，覆盖 Windup、Active、Recovery 全程及其中的命中顿帧；不依赖扣空后的能量，也能抵抗 Boris 下砸造成的受击动画、击退与击飞倒地。
+独立霸体只免受击打断，不免伤。非致死命中保留第四段和 Just 状态，同时保留音效、特效、镜头等接触反馈；致死伤害照常清理动作并播放死亡。玩家主动取消、动作自然结束、能力失效或退出时，独立霸体立即结束，不会留到下一招。普通高能量状态仍保留下砸破霸体的例外。
+精准左键、点按右键的时机弹反仍沿用各自判定，不用普通格挡的剩余能量条件替代。
+
+三、命中 Boris 后的表现
+只有第四段真实造成伤害且 Boris 仍存活时，才请求独立的 Just 击飞。致死攻击进入死亡流程，不再播放击飞恢复。普通三段普攻、左右键弹反的反应规则不由此改写。
+命中先保持玩家和受击者的完整顿帧，再开始向远离玩家方向的物理位移。顿帧期间锁住待击飞的移动，避免跳跃力的持续时间或重力提前消耗。
+默认水平距离 600 cm、抛物线高度 120 cm、飞行段 0.82 秒。由 CharacterMovement 的 RootMotionSource JumpForce 驱动胶囊，使用正常碰撞处理；墙体会缩短实际距离。不是只移动模型或直接传送终点，因此锁定点、血条与实体位置保持同一基础。
+实际着地后才开始 0.60 秒恢复，播放落地反应后交回 Boss 状态机。飞行超过动作长度时保持末帧等待落地。普通轻受击不覆盖此独立击飞流程；死亡、显式状态接管或退出时清理自身根运动和动画实例，不遗留移动锁。
+
+四、可调参数与资产
+DA_SamuraiEnergy 的 InitialEnergy 当前为一格（默认 Maximum = 100 时约 33.3333）；初始化与“再战”重建角色均使用该初始值。
+DA_BorisEnemy 的 Reactions / Just Finisher：
+JustFinisherLaunchDistance = 600；JustFinisherLaunchHeight = 120；
+JustFinisherLaunchSeconds = 0.82；JustFinisherRecoverySeconds = 0.60。
+JustFinisherLaunchMontage、JustFinisherLandingMontage 可单独指定；目前未覆盖时分别使用现有 TapParryReaction、TapParryLandingMontage。此轮使用新增 C++ 默认值与已有动作回退，不需要重写原始 Paragon 资产。
+旧 JustStun 字段保留兼容，但玩家第四段正常命中入口已改为 ReceiveJustFinisherLaunch。Just 击飞的启动、着地、恢复次数单独计数，不能拿右键弹反的击退计数作为验证证据。
+
+五、验证范围
+本轮验证：普通中档受击与高档下砸对照 2 场景 / 25 项；远击飞、主动取消和击杀再战 3 场景 / 53 项；第四段实际受击 3 场景 / 38 项，总计 116 项通过。未将上一轮全套或 30 Hz 报告算入本轮结果。
+真实爪击在第四段 Windup 扣 12 血，真实 LeapSlam 在 Recovery 扣 30 血，前后仍是同一 Light4 动作序号，未播放轻/重受击或倒地。动作结束后再承受真实 Probe，普通轻受击及实际退步恢复。致死 Probe 在第四段前摇将生命降为零，正常播放死亡并移除独立霸体。
+逐帧记录覆盖第四段 Windup、Active、Recovery 与 0.38 秒完整顿帧；主动翻滚取消后不残留霸体。实际“再战”重建角色后能量为 33.333332 / 100、Tier = 1，且无第四段霸体。
+本轮入口：Scripts/SamuraiCombat/RunJustFinisherArmorValidation.ps1；汇总：Saved/CodexEnemy/just-finisher-armor-summary.json；生成脚本：Scripts/SamuraiCombat/summarize_finisher_armor.py。初始能量配置备份与保留参数记录在 Saved/CodexCombat/finisher-armor-energy.json。
+以下为上一轮历史验证：使用 validate_just_finisher_launch.py，通过真实映射输入、真实剑刃接触以及 PIE 的“再战”UI 验证。默认场景包含锁定远击飞、能量上限 300 时自由攻击击飞、碰墙、启动后空挥、启动后取消、启动前取消、未取得资格直接请求、致死后再战、右键弹反回归。
+历史 60 Hz 完整报告与 30 Hz 实际覆盖场景分别记录，未复用旧版第四段原地眩晕断言。该汇总对应上一轮 DLL 与编译日志；源码当前哈希不冒充运行时已执行脚本快照。
+历史 60 Hz 实测无遮挡水平位移约 600.07 cm、高度约 120 cm，测试墙将实际位移限制到约 167 cm，无穿墙；正常落地后可重新起招。能量上限 100 时扣除 100；上限 300 且起始能量 240 时，前三段回能后实际扣除 260，均只扣一次且第四段不返能。第四段仍造成 75 伤害并保留 0.38 秒完整顿帧。当时第四段没有独立霸体，本轮已增加，不能用该旧结果作为新霸体的通过证据。
+30 Hz 复测 launch、launch_max300、wall、cancel_after、rmb 五例全部通过。右键仍使用原有约 260 cm / 48 cm 击退和短慢镜头，不被新的终结击飞覆盖。
+击杀用例通过真实第四次伤害触发胜利，实际点击“再战”后恢复默认生命、初始能量和空击飞状态。胜利结算可立即清理当前动作，验证以相同动作序号的前后伤害记录确认击杀，不要求结算后的 CurrentAction 仍为 Light4。
+历史汇总：Saved/CodexEnemy/just-finisher-launch-summary.json；入口：Scripts/SamuraiCombat/RunJustFinisherLaunchValidation.ps1。上一轮未重写供应商动画或迁移资产，已记录运行时加载的默认参数与现有蒙太奇回退。
+历史画面：Docs/Screenshots/JustFinisher_Airborne.png、JustFinisher_Recovered.png。当时已检查后仰腾空、落地恢复，以及锁定菱形和血条跟随。

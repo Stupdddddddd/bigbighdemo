@@ -1,0 +1,56 @@
+能量与连续弹反（2026-11-15）
+
+历史记录：以下描述保留当时版本。当前（2026-12-01）右键弹反统一击飞 Boris，奖励当前能量上限的 1/3；左键精准弹反补满。零能量普通格挡失效；中、高档普攻已加入 Just 机制。最新规则以 Just连击机制.txt、右键弹反击飞与技能派生.txt 及 README 为准。
+
+十连击的右键弹反：本击停止判定，短暂后仰并沿地面扫掠退后20cm，约0.20秒后继续下一击。
+保持原攻击实例和AttackSerial，不重播已弹开的攻击，不进入Recall。左键精准弹反仍结束整套并派生Counter。
+其他招式：Recall跪下后保持至成功弹反后1秒，再用0.56秒起身。
+Recall原片没有起身动作；自有蒙太奇将跪下源片1.34→1.15→0.82→0.56秒分成三段倒放，使用连续源姿态和缓入缓出。
+
+能量
+GAS Energy/MaxEnergy，初始0，上限100。左下角生命条下方显示能量，1/3、2/3有分段刻线。
+真实普攻命中+4；左键精准弹反+24；右键弹反+6；有效按住格挡每游戏秒-4；普通格挡受击-12。
+弹反成功不会再算一次普通格挡消耗；挥空、无敌目标和未扣血接触不获得普攻奖励。
+能量到0仍可格挡，当前没有新增破防规则；松开右键后的短暂姿态保护不持续扣能量。
+
+低于1/3：原刀材质，不增加刀光或属性。
+达到1/3：刀刃轻微红光，刀柄保留原材质外观；增加红色刀光拖尾；攻击速度+25%。
+达到2/3：保留25%攻速，增加较长的红金色多层拖尾与碎光；全部攻击伤害+25%，实际受到伤害+25%。
+按用户确认，最高档叠加中档攻速。到达边界时归入较高档。
+攻速、伤害在每次攻击起手时确定；这次攻击命中升档不会突然改变当前动作的命中帧、顿帧和结束时刻。
+防御和闪避不受攻速影响，左右弹反窗口仍分别为5/60秒、10/60秒。
+受伤倍率在防御结算后应用，成功格挡/弹反不会因为高能量档扣血。
+Counter挑空目标的上升和滞空时间同步按当前攻击速度缩短，防止玩家加速后下劈与目标错位。
+
+左键弹反演出
+真实接触触发约0.24秒特写，世界速度平滑降至25%再恢复；镜头朝实际刀刃接触位置聚焦，保留双方可读构图。
+刀刃接触处生成亮色弹刀火花，随后衔接原有Counter。
+取消、死亡和离开世界均归还本组件持有的时间缩放，不遗留全局慢速。
+
+界面
+移除常驻操作提示、VITALITY文字、Boris头顶名字；保留双方血条、锁定标记以及弹反成功的短暂反馈。
+
+调整入口
+/Game/SamuraiCombat/Energy/DA_SamuraiEnergy：所有能量增减量、最大值/初始值、属性倍率、两档发光强度和拖尾寿命。
+/Game/SamuraiEnemy/Boris/DA_Boris_MarchingFlurry：ComboDeflectionSeconds、ComboDeflectionDistance、ComboDeflectionLeanDegrees。
+/Game/SamuraiEnemy/Boris/DA_BorisEnemy：TapParryParalysisSeconds、TapParryCollapseMontage、TapParryStandUpMontage。
+/Game/SamuraiCombat/DA_SamuraiCombatConfig：PrecisionHoldSeconds。
+练习场原生角色未指定Combat Config时使用USamuraiCombatConfig的原生默认值（已同步为0.24秒）；蓝图指定该数据资产后可直接调整它。
+SamuraiPrecisionFeedbackComponent：TimeScale；SamuraiCameraComponent：PrecisionDefenseDistance、PrecisionDefenseMaximumPushIn。
+刀材质使用自有Energy/Materials副本，不覆盖GhostSamurai或Paragon供应商资产。
+
+维护
+Scripts/SamuraiCombat/author_energy_feedback.py：一次性版本化资产生成，先备份自有旧资产，后续执行保留手工调整。
+Scripts/SamuraiCombat/RunEnergyValidation.ps1：真实PIE、GAS伤害、能量档位、刀光、时间恢复。
+Scripts/SamuraiEnemy/RunBorisComboDeflectionValidation.ps1：十次连续右键、左键中断、关闭AI清理。
+Scripts/SamuraiEnemy/RunBorisBalanceValidation.ps1 -Cases tap+tap_skill+tap_heavyclaw：普通招瘫痪和起身。
+截图：Docs/Screenshots/Energy_MediumBlade.png、Energy_HighTrail.png、Precision_BladeClash.png。
+
+验证结果
+Development Editor / Win64构建成功。最终DLL之后1679项检查通过、0失败。
+16个能量实战场景158项；十次连续右键、右键转左键中断、禁用AI清理共62项；Recall及瘫痪中受技能命中32项；原生敌人1312项、防御115项。
+实际普攻22→27.5，F技能55→68.75，完整Counter66→82.5；Boris普攻对玩家伤害12→15。
+中、高档普攻蒙太奇播放率1.25→1.5625；左键特写世界速度最低0.25，约0.25秒衔接Counter并恢复世界速度1。
+材质在D3D12/SM6实际渲染验证；PreSkinnedPosition通过VertexInterpolator传入像素发光遮罩，避免回退默认灰材质。
+能量耗尽会回到原刀材质；挥空不获能量；封顶、跨档、松开和中断清理均有实际场景覆盖。
+汇总Saved/CodexEnemy/energy-feedback-summary.json记录所有报告与DLL的SHA256；汇总脚本拒绝比当前DLL更早的验证报告。

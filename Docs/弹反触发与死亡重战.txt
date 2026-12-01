@@ -1,0 +1,59 @@
+弹反触发与死亡重战（2026-11-15）
+
+历史版本说明：下述弹反输入时机、死亡、重开与移动功能仍保留；右键成功后的十连击续击/Recall反馈已被“右键弹反击飞与技能派生.txt”中的统一击飞与F技能派生取代。
+
+弹反输入时机
+左键精准弹反的操作仍为按住右键时按左键。右键弹反仍为新按下右键。
+两种弹反的输入判定从动作实际获准启动的瞬间开始，不再等待格挡或弹反动画进入Active阶段。
+左键窗口为5/60秒（约83毫秒），右键窗口为10/60秒（约167毫秒）；这些是秒数，不依赖游戏当前帧率。
+玩家应在看到敌人的攻击即将接触或刚接触自身时输入；过早按下并等窗口过期，不会自动获得弹反。
+
+敌人真实碰撞接触时，如果玩家已经处于有效弹反输入窗口或无敌状态，立即结算，避免额外延迟把原本有效的窗口拖过期。
+如果接触时尚未进入上述状态，默认保留0.035秒的短暂接触宽限，再结算伤害和防御。
+宽限内新启动的有效防御可参与此次接触结算；伤害一旦已经结算，后续输入不会回滚生命值。
+这是围绕真实攻击接触的短暂容错，不会让整段挥击都可以弹反，也不改变逐招的攻击判定范围。
+每招原有的左键精准弹反、右键弹反通知窗口仍保留，使用首次真实碰撞对应的敌人动画时间检查，便于逐招调整。
+相同攻击判定组不会因为等待结算而重复命中；攻击取消、死亡或换招会清理待结算接触。
+右键连续点按仍遵守原有的短动作保护，同一次受保护格挡姿态不会因反复点按而刷新弹反期限。
+成功反馈沿用已有规则：十连击的右键弹反短暂后仰、小幅退后并续下一击；其他招式保留Recall瘫痪；左键精准弹反保留特写与Counter派生。
+
+玩家死亡与结算
+玩家生命归零时清理攻击、受击反馈、顿帧、输入缓冲和防御状态，停止移动，播放完整的FullBody死亡动画。
+源动画：/Game/GhostSamurai_Bundle/GhostSamurai/Katana/Apose/Die/Inplace/GhostSamurai_APose_Die03_Inplace。
+动画长度约3.333秒，以原速播放并保持末帧，不自动混回站立待机。
+玩家死亡判定为失败；场上Boris敌人全部死亡判定为胜利。同一结算帧内双方死亡时优先显示失败。
+结算时停止战斗输入和存活敌人的AI，隐藏战斗HUD；画面在0.4秒内平滑变为灰阶。
+结算约0.55秒后显示居中的“胜利”或“失败”，下方显示“再战”按钮并释放鼠标。死亡动画可在结算界面后继续播放完毕。
+点击“再战”重新加载当前地图，恢复游戏输入和鼠标捕获，重置生命、能量、敌人、死亡状态、UI及世界速度。
+
+移动与翻滚
+左Ctrl第一次按下后持续开启奔跑状态，松开Ctrl仍保留；再次按下切换为行走，再按则重新奔跑。
+此键切换的是移动速度档位，方向仍由移动键控制，不会自动向前走。Shift原有的按住奔跑操作保留。
+四个方向的翻滚统一减慢为约0.85秒完整动作时长，位移距离沿用现有配置。
+翻滚从动作启动起到动作结束的全部阶段均无敌，包括起手、主体和收尾；动作完成或取消后清除无敌。
+
+调整入口
+/Game/SamuraiCombat/Montages/AM_Parry：精准弹反的Active至Recovery通知间隔仍作为基础窗口时长来源；当前为5/60秒。
+USamuraiCombatComponent::TapParryWindowScale：右键窗口相对左键的倍率，当前为2。
+各DA_Boris招式数据资产的Move|Contact / ContactResolveDelay：接触宽限秒数，默认0.035，运行时限制在0至0.08秒。
+各敌人招式蒙太奇的攻击和弹反AnimNotifyState：保留逐招独立的敌人判定帧。
+/Game/SamuraiCombat/DA_SamuraiCombatConfig中Dodge动作的AnimationPlayRate：翻滚播放速度，当前约1.56862，对应约0.85秒。
+USamuraiCombatConfig::BuildDefaultActions：原生角色未指定Combat Config时使用的默认动作配置，与数据资产的翻滚速度同步。
+ASamuraiCharacter的DeathAnimation属性：死亡源动画；同类中的WalkSpeed、RunSpeed、SprintSpeed：移动档位速度。
+ASamuraiGameMode：灰阶过渡0.4秒、结果UI延迟0.55秒、胜负判定和RestartBattle重载流程。
+USamuraiBattleResultWidget：结果文字、按钮布局、字号和点击回调。
+本轮没有修改GhostSamurai或Paragon供应商动画源文件。
+
+验证与维护
+Scripts/SamuraiCombat/author_contact_death.py：版本化同步自有翻滚数据资产并检查死亡动画骨架；修改前备份自有资产。
+Scripts/SamuraiCombat/RunContactValidation.ps1：真实PIE验证接触前、接触时、接触后的左右弹反，窗口时长、翻滚无敌、Ctrl切换、死亡和重开状态。
+运行完整检查：& Scripts/SamuraiCombat/RunContactValidation.ps1
+运行交互式胜负与按钮检查：& Scripts/SamuraiCombat/RunContactValidation.ps1 -Cases 'defeat+victory' -Interactive
+结果文件：Saved/CodexEnemy/contact-validation.json；日志：Saved/CodexEnemy/contact-validation.log；截图目录：Saved/CodexEnemy/Contact。
+最终Development Editor / Win64编译成功，当前DLL后25个真实PIE场景、220项检查通过，0失败。
+接触/翻滚/死亡19场景124项：两种弹反在接触前有效窗口内、接触当帧、接触后短宽限内均成功，过早/过晚不误判；翻滚四方向全阶段无敌、结束清理、尾帧实际碰撞不产生延迟伤害；Ctrl按下与释放；死亡完整播放；两种胜负均恢复满血、零能量、正常输入与时间。
+十连击2场景54项：真正的映射鼠标键在检测到拳头接触后输入，十次右键连续成功；三次右键后左键打断并进入Counter。
+能量专项4场景42项：高档普攻和受伤倍率、右键奖励与Recall起身、高档左键慢镜头和Counter挑空下砸保持正确。
+“再战”通过真实Slate按钮路径发送鼠标移入、按下、松开事件验证，非直接调用重开函数；胜利/失败均确实重载关卡。中文界面与灰阶截图已人工检查。桌面自动化工具初始化失败，因此没有使用操作系统鼠标注入。
+修正结算界面的不可聚焦错误；无敌期间的碰撞立即消费，避免翻滚结束后补伤害；已经开启的弹反窗口在物理接触时立即结算，避免接触宽限反过来缩短窗口。
+汇总：Saved/CodexEnemy/contact-death-summary.json；包含最终DLL的SHA256。重建汇总：Scripts/SamuraiCombat/summarize_contact_death.py。

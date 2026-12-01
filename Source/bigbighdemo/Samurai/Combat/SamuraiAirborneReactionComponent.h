@@ -7,7 +7,11 @@
 class UCapsuleComponent;
 class UCharacterMovementComponent;
 class UAnimInstance;
+class USamuraiCombatComponent;
 struct FHitResult;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_FiveParams(FSamuraiSlamGroundImpactSignature,
+    AActor*, Attacker, AActor*, Victim, int32, CounterSerial, FVector, ImpactPoint, FVector, ImpactNormal);
 
 UENUM(BlueprintType)
 enum class ESamuraiAirborneReactionState : uint8
@@ -16,7 +20,8 @@ enum class ESamuraiAirborneReactionState : uint8
     Rising,
     Holding,
     Slamming,
-    Falling
+    Falling,
+    Rebounding
 };
 
 /** Authoritative, swept capsule reaction shared by training targets and Characters.
@@ -55,6 +60,14 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category="Samurai|Airborne Reaction") int32 LaunchCount = 0;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category="Samurai|Airborne Reaction") int32 SlamCount = 0;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category="Samurai|Airborne Reaction") int32 LandingCount = 0;
+    /** A confirmed damaging Slam actually reached a blocking ground surface. */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category="Samurai|Airborne Reaction|Ground Impact") int32 GroundImpactCount = 0;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category="Samurai|Airborne Reaction|Ground Impact") int32 GroundReboundCount = 0;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category="Samurai|Airborne Reaction|Ground Impact") float ReboundPeakHeight = 0.f;
+    UPROPERTY(BlueprintAssignable, Category="Samurai|Airborne Reaction|Ground Impact") FSamuraiSlamGroundImpactSignature OnSlamGroundImpact;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Samurai|Airborne Reaction|Ground Impact", meta=(ClampMin="1", ClampMax="80", Units="cm")) float GroundReboundHeight = 36.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Samurai|Airborne Reaction|Ground Impact", meta=(ClampMin="0", ClampMax="120", Units="cm")) float GroundReboundDistance = 55.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Samurai|Airborne Reaction|Ground Impact", meta=(ClampMin="0.15", ClampMax="0.6", Units="s")) float GroundReboundSeconds = .30f;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category="Samurai|Airborne Reaction") TObjectPtr<UCapsuleComponent> CollisionCapsule;
     /** Gravity for non-Characters and dead Characters; live released Characters use their original CMC gravity. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Samurai|Airborne Reaction", meta=(ClampMin="100", ClampMax="4000", Units="cm/s^2"))
@@ -63,6 +76,10 @@ public:
     float MaximumFallSpeed = 2600.f;
 
 private:
+    friend class USamuraiCombatComponent;
+    /** Only the accepted, positive Slam-damage path may arm ground feedback. */
+    bool ArmSlamGroundImpact(AActor* Attacker, int32 CounterSerial);
+    void HandleGroundContact(const FHitResult& Hit);
     bool ResolveCapsule();
     bool OwnsReaction(AActor* Attacker, int32 CounterSerial) const;
     bool IsActorDead(const AActor* Actor) const;
@@ -85,6 +102,11 @@ private:
     FVector LaunchTravel = FVector::UpVector * 300.f;
     FVector SlamOrigin = FVector::ZeroVector;
     FVector SlamLanding = FVector::ZeroVector;
+    FVector LaunchDirection = FVector::ForwardVector;
+    FVector ReboundOrigin = FVector::ZeroVector;
+    FVector ReboundTravel = FVector::ZeroVector;
+    float ReboundHeight = 36.f;
+    float ReboundDuration = .30f;
     float LaunchHeight = 300.f;
     float RiseDuration = .36f;
     float HoldDuration = .04f;
@@ -101,4 +123,6 @@ private:
     bool bAddedMoveIgnore = false;
     bool bSlamHasGround = false;
     bool bOwnerDead = false;
+    bool bSlamGroundImpactArmed = false;
+    bool bSlamGroundImpactConsumed = false;
 };

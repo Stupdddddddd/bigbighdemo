@@ -11,6 +11,7 @@ public:
     USamuraiMovementComponent();
     virtual float GetMaxSpeed() const override;
     virtual float GetMaxAcceleration() const override;
+    virtual void ApplyVelocityBraking(float DeltaTime, float Friction, float BrakingDeceleration) override;
     virtual void UpdateVelocityBeforeMovement(float DeltaSeconds) override;
     virtual void PhysicsRotation(float DeltaTime) override;
     void BeginAerialRootMotion(int32 ActionSerial);

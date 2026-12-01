@@ -14,6 +14,7 @@ namespace SamuraiTags
     UE_DEFINE_GAMEPLAY_TAG(ActionLight1, "Action.Basic.Light1");
     UE_DEFINE_GAMEPLAY_TAG(ActionLight2, "Action.Basic.Light2");
     UE_DEFINE_GAMEPLAY_TAG(ActionLight3, "Action.Basic.Light3");
+    UE_DEFINE_GAMEPLAY_TAG(ActionLight4, "Action.Basic.Light4");
     UE_DEFINE_GAMEPLAY_TAG(ActionSkill, "Action.Skill");
     UE_DEFINE_GAMEPLAY_TAG(ActionBlock, "Action.Block");
     UE_DEFINE_GAMEPLAY_TAG(ActionDodge, "Action.Dodge");
@@ -22,5 +23,6 @@ namespace SamuraiTags
     UE_DEFINE_GAMEPLAY_TAG(Blocking, "State.Blocking");
     UE_DEFINE_GAMEPLAY_TAG(Invulnerable, "State.Invulnerable");
     UE_DEFINE_GAMEPLAY_TAG(DamageAmount, "Damage.Amount");
+    UE_DEFINE_GAMEPLAY_TAG(EnergyAmount, "Energy.Amount");
     UE_DEFINE_GAMEPLAY_TAG(Dead, "State.Dead");
 }

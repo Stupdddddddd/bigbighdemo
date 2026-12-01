@@ -1,0 +1,73 @@
+Boris：动态游弋、Ultimate_LSA下砸和锁定显示
+2026-11-14
+
+本轮目的
+保留较长、有实际移动的观察阶段，但玩家主动压近或撤离时立即改变战术；替换下砸为指定的完整Ultimate_LSA；使锁定和血条跟随正在显示的身体。
+
+游弋与交锋
+1. 无新压力时仍有5–7秒中立游弋，220cm/s，逐段靠近360cm半径。继续沿用平滑朝向、共享步态、路径接续和距离滞回。
+2. 玩家有真实移动输入、处于可移动的地面状态、实际速度朝向Boss，并进入210cm时，持续确认0.15秒即退出游弋。当前合法近招直接起招；角度或距离未满足时，转入持续接近，不空站等待。
+3. 玩家真实持续后撤0.20秒且超过200cm近战退出距离时，退出游弋。当前距离有合法追近招就使用，否则转入持续追击。飞扑仍须满足自身480–650cm距离、冷却及朝向条件，不因玩家刚按后退就跨距离强行起招。
+4. 玩家撞入、被格挡击退、空中受击等被动位移不算主动进退。普通举盾不会截短整段游弋；已经发生且可利用的收招机会仍可提前结束游弋。
+5. 完整重招后的游弋偏好不会覆盖玩家正在近身逼压的事实。主动响应后有1秒防止立即重新游弋的间隔。攻击、收招、弹反、受击执行权仍独立，观察玩家不会中途强换正在播放的动作。
+6. OrbitMinimumSeconds不再是禁止回应玩家的保护时间；中立游弋长度由StrafeSecondsMin/Max决定。以上都可在DA_BorisEnemy调整，使用厘米与秒。
+
+指定动画与根运动
+供应商原资产：/Game/ParagonBoris/Characters/Heroes/Boris/Animations/Ultimate_LSA
+运行招式：/Game/SamuraiEnemy/Boris/DA_Boris_LeapSlam
+运行蒙太奇：/Game/SamuraiEnemy/Boris/Montages/AM_Boris_UltimateSlam
+运行序列：/Game/SamuraiEnemy/Boris/RootMotion/AS_Boris_Ultimate_RM
+
+原序列长2.333333秒，保留腾空、翻身下砸、落地和完整收身。原资产带LocalSpace Additive标记，原始数据模型存储完整局部骨骼轨道；在项目自有FullPose副本解除该标记，再烘焙绝对全身姿态。烘焙输出也明确为非Additive，避免在FullBody槽中再次叠加而出现身体入地。供应商原包SHA-256前后相同。
+
+项目副本的root升降轨迹使用以下关键点并平滑插值，最高250cm。XY保留原动作的水平轨迹，不增加跟踪玩家的水平冲刺。
+时间(s)：0, 0.06, 0.22, 0.55, 0.82, 1.00, 1.15, 1.23, 1.30, 1.36, 2.333333
+高度(cm)：0, 0, 85, 225, 250, 230, 190, 180, 80, 0, 0
+1.23秒前保持足够高度，让倒转的身体能够完成翻身，随后快速落地。
+
+位移由真实CharacterMovement胶囊执行。招式开始时取得有限的垂直根运动控制，使用Flying允许消费XYZ根运动；源动画1.38秒后释放到Falling，由地面检测恢复Walking。取消、弹反、死亡、组件关闭也释放控制，空中中断不会强制瞬移到地面。AI把自有腾空攻击仍判定为Attack，不误认成受击Reaction。
+
+命中与弹反
+命中区间1.27–1.40秒；双掌18cm、爪尖10cm、头部35cm碰撞体跟随真实骨骼，均使用同一UltimateSlam命中组，只能造成一次伤害。此动作先由头肩落下，因此包含头部体积；没有添加远程范围伤害。
+左键精准弹反区间1.24–1.40秒，仍保存在该蒙太奇的Precision Parry通知中。
+右键弹反按同中心1.5倍扩展到1.20–1.44秒；玩家输入侧原有0.30秒/0.20秒比例保持。
+保留该招30伤害、强受击及逐招反馈配置，其他招式的独立窗口不变。收招不以命中通知结束作为播放结束。
+低帧率下，快速翻身可能使手部单帧移动超过350cm。旧代码会误取消整招，现仅跳过该段不可靠扫掠并更新缓存，不影响蒙太奇、根运动或后续合法接触，也不会跨异常位移扫出伤害走廊。
+
+锁定/血条偏移原因与修复
+原锁定位置来自GetActorBounds(false)，该位置是Actor所有相关组件包围盒的聚合中心，会随动画和附加效果改变；它不是当前胸口的位置。原HUD还混用了PlayerController视口坐标与Canvas绘制坐标，在受约束宽高比的视口中会产生额外偏移。
+现在相机目标与锁定菱形共享GetFocusPoint：读取当前已求值的spine_03胸骨。血条通过GetHealthBarPoint读取head头骨加世界Z方向45cm。HUD统一用Canvas的Project投影，屏幕后方不绘制。缺骨骼时有Actor相对位置回退，不依赖粒子包围盒。镜头原有平滑仍保留；目标标记不附加独立滞后。
+
+维护入口
+SamuraiEnemyAIController：游弋响应与执行权。
+SamuraiEnemyConfig：主动贴近距离、观察时长等可调参数。
+SamuraiEnemyMove / SamuraiEnemyAttackComponent：bUsesVerticalRootMotion、RootMotionLandTime和根运动生命周期。
+SamuraiEnemyAssetLibrary：项目自有动画的完整姿态、根运动烘焙工具。
+SamuraiEnemyCharacter / SamuraiCameraComponent / SamuraiHUD：骨骼锚点与投影。
+Scripts/SamuraiEnemy/tune_boris_ultimate.py：显式-SamuraiApplyEnemyAssets及-SamuraiApplyBorisUltimate双标志才可迁移；仅写自有Boris资产，有版本标签和修改前备份。备份在Saved/CodexEnemy/UltimateBackups。
+RunEnemyValidation.ps1：30/60/120Hz原生动作、防御、击飞、根运动和清理回归。
+RunBorisAdaptiveValidation.ps1 -Case Close / Retreat / Showcase -Capture：真实输入与自主选招；不会强制AI选招、覆盖生命值或测试中传送角色。
+
+参考及适用边界
+只狼官方制作人介绍，连续进攻、防御和观察回应的方向参考（不声称复现其未公开状态机）：
+https://blog.playstation.com/2019/03/21/how-to-survive-sekiro-shadows-die-twice-out-tomorrow-on-ps4/
+鬼武者：剑之道官方制作人介绍，用于攻防反应与动作可读性的设计方向：
+https://blog.playstation.com/2026/06/02/onimusha-way-of-the-sword-out-september-25-on-ps5-demo-out-today/
+Epic根运动文档：Walking/Falling与Flying对Z根运动的不同处理：
+https://dev.epicgames.com/documentation/en-us/unreal-engine/root-motion-in-unreal-engine
+Game AI Pro空间查询，延续上一轮对位置选择、连续性和可达性的处理：
+https://www.gameaipro.com/GameAIProOnlineEdition2021/GameAIProOnlineEdition2021_Chapter05_Taming_Spatial_Queries_Tips_for_Natural_Position_Selection.pdf
+Canvas投影与Additive完整姿态行为另核对本机UE5.8.4的Canvas.cpp、AnimPose.cpp与AnimSequence实现。
+
+验证结果另见文末最终验收记录；早期文档与截图只代表其历史轮次，不代替本轮检查。
+
+最终验收记录
+Development Editor构建成功；以下报告均晚于最终DLL，30/60/120Hz原生各1220项，真实输入Close/Retreat/Showcase各7项，合计3681项、0失败。
+真实W主动贴近输入后0.186秒退出游弋（进入210cm后0.091秒）；真实S后撤后0.265秒退出游弋，随后按当前合法距离自主起招。输入后不修改状态机、位置或生命值。
+本轮Showcase的完整中立游弋为6.795秒 / 14.73米、6.946秒 / 15.06米，路径受实际地形约束。
+下砸两次均自主选中、真实胶囊升降、播放到源时间2.333秒并自然结束。逐帧胸口/头部锚点误差为0；已人工核对起跳、倒转、落地、收身图组，锁定标记和血条跟随实际身体。独立接触用例确认1.27秒实际命中、30伤害、格挡、左右键弹反、空中被弹反后落地清理，右键反击退48.03cm（60Hz）。
+120fps源姿态审计中，除设计的root升降和前0.08秒衔接外，项目副本与完整原姿态最大误差0.0003606cm；源资产哈希一致。
+完整数据：Saved/CodexEnemy/boris-adaptive-ultimate-summary.json及其中六份报告。
+图组：Docs/Screenshots/BorisUltimateLSA_Sequence.jpg。
+单招片段：Saved/CodexEnemy/UltimateReview/BorisUltimateLSA.mp4。按真实采样时间拼接；抓帧产生约6fps的卡顿，因此用于姿态/根运动/尾段复核，不作为流畅性或性能演示。
+遗留说明：固定步长检查与图组不能代替后续手动调节手感；本轮未做打包或联网验收。

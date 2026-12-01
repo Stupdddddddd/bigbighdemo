@@ -21,6 +21,10 @@ public:
     SAMURAI_ATTRIBUTE_ACCESSORS(USamuraiCombatAttributeSet, Health)
     UPROPERTY(BlueprintReadOnly, Category="Combat") FGameplayAttributeData MaxHealth;
     SAMURAI_ATTRIBUTE_ACCESSORS(USamuraiCombatAttributeSet, MaxHealth)
+    UPROPERTY(BlueprintReadOnly, Category="Combat|Energy") FGameplayAttributeData Energy;
+    SAMURAI_ATTRIBUTE_ACCESSORS(USamuraiCombatAttributeSet, Energy)
+    UPROPERTY(BlueprintReadOnly, Category="Combat|Energy") FGameplayAttributeData MaxEnergy;
+    SAMURAI_ATTRIBUTE_ACCESSORS(USamuraiCombatAttributeSet, MaxEnergy)
     virtual void PreAttributeChange(const FGameplayAttribute& Attribute, float& NewValue) override;
     virtual void PreAttributeBaseChange(const FGameplayAttribute& Attribute, float& NewValue) const override;
     virtual bool PreGameplayEffectExecute(FGameplayEffectModCallbackData& Data) override;

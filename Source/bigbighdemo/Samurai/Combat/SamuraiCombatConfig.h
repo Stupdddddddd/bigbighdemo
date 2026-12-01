@@ -38,6 +38,20 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Counter", meta=(ClampMin="0.01", Units="s")) float CounterRiseSeconds = .36f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Counter", meta=(ClampMin="0", Units="s")) float CounterHoldSeconds = .04f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Counter", meta=(ClampMin="0.01", Units="s")) float CounterSlamSeconds = .16f;
+    /** Source-animation seconds. Only a successful physical Launch earns this moving close-up beat. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Counter|Hero Beat", meta=(ClampMin="0", Units="s")) float CounterHeroBeatStartSource = .40f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Counter|Hero Beat", meta=(ClampMin="0", Units="s")) float CounterHeroBeatEndSource = .76f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Counter|Hero Beat", meta=(ClampMin="0.001", Units="s")) float CounterHeroBeatRampSource = .04f;
+    /** Multiplies each participating actor's original time dilation; never pauses the montage. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Counter|Hero Beat", meta=(ClampMin="0.2", ClampMax="1")) float CounterHeroBeatMinimumScale = .45f;
+    /** Real-time escape hatch for the entire earned lift/descent clock, including a stalled montage. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Counter|Hero Beat", meta=(ClampMin="0.25", ClampMax="10", Units="s")) float CounterHeroBeatMaximumRealSeconds = 2.5f;
+    /** Source seconds. End is clamped at least .05 source seconds before the first authored Slam window; no Slam disables the boost. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Counter|Descent", meta=(ClampMin="0", Units="s")) float CounterDescentBoostStartSource = .78f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Counter|Descent", meta=(ClampMin="0", Units="s")) float CounterDescentBoostEndSource = 1.14f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Counter|Descent", meta=(ClampMin="0.001", Units="s")) float CounterDescentBoostRampSource = .04f;
+    /** Multiplies the same original actor dilation as Hero Beat; 1 disables descent acceleration. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Counter|Descent", meta=(ClampMin="1", ClampMax="2.5")) float CounterDescentBoostMaximumScale = 1.9f;
     /** Real seconds; only a confirmed damaging Slam contact starts this local hit stop. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Counter|Impact", meta=(ClampMin="0", ClampMax="0.15", Units="s")) float CounterSlamHitStopSeconds = .075f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Counter|Impact", meta=(ClampMin="0.01", ClampMax="1")) float CounterSlamTimeScale = .03f;
@@ -63,7 +77,22 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite) FName MontageSlot = TEXT("FullBody");
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Defense") TArray<TSoftObjectPtr<UAnimMontage>> GuardHitMontages;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Defense", meta=(ClampMin="30", ClampMax="300", Units="cm/s")) float GuardMoveSpeed = 176.47f;
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Defense", meta=(ClampMin="0.05", ClampMax="0.5", Units="s")) float PrecisionHoldSeconds = .22f;
+    /** Minimum stance presentation after a fresh RMB press. Release disables defense immediately; repress reuses the same action until this expires. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Defense|Guard Stability", meta=(ClampMin="0", ClampMax="0.3", Units="s")) float GuardMinimumActionSeconds = .16f;
+    /** Short settle after the defensive window closes, then explicit follow-ups / movement may cancel the tail. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Defense|Guard Stability", meta=(ClampMin="0", ClampMax="0.2", Units="s")) float DefenseRecoveryCancelSeconds = .045f;
+    /** Grounded CMC displacement caused by an ordinary blocked hit. Tap/precision successes do not recoil the player. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Defense|Block Recoil", meta=(ClampMin="0", ClampMax="75", Units="cm")) float BlockRecoilDistance = 55.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Defense|Block Recoil", meta=(ClampMin="0.05", ClampMax="0.3", Units="s")) float BlockRecoilDuration = .18f;
+    /** Short blade-clash close-up in real seconds; Counter starts when it ends. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Defense", meta=(ClampMin="0.03", ClampMax="0.5", Units="s")) float PrecisionHoldSeconds = .24f;
+    // Tap-parry duration is derived from the Parry montage's Active interval and
+    // playback rate at a fixed 2:1 ratio (10 / 5 reference frames at 60 Hz).
+    /** Full horizontal cone centred on player facing. Applies only to tap parry; ordinary block and precision Counter retain their rules. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Defense|Tap Parry", meta=(ClampMin="0", ClampMax="360", Units="deg")) float TapParryConeDegrees = 120.f;
+    /** One explicit LMB follow-up after confirmed RMB deflection; game seconds. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Defense|Tap Parry", meta=(ClampMin=".3", ClampMax="2", Units="s")) float TapFollowupSeconds = 1.15f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Recovery", meta=(ClampMin="0", ClampMax=".2", Units="s")) float SkillRecoveryCancelSeconds = .06f;
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Samurai|Combat") void BuildDefaultActions();
     USamuraiActionConfig* FindAction(ESamuraiActionId Id) const;
     ESamuraiActionResponse Evaluate(ESamuraiActionLayer CurrentLayer, ESamuraiActionPhase Phase, ESamuraiActionLayer IncomingLayer) const;

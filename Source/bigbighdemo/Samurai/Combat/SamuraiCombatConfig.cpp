@@ -16,7 +16,7 @@ ESamuraiActionResponse FSamuraiCancelRule::ForLayer(ESamuraiActionLayer Layer) c
 
 bool SamuraiCombat::IsLight(ESamuraiActionId Action)
 {
-    return Action == ESamuraiActionId::Light1 || Action == ESamuraiActionId::Light2 || Action == ESamuraiActionId::Light3;
+    return Action == ESamuraiActionId::Light1 || Action == ESamuraiActionId::Light2 || Action == ESamuraiActionId::Light3 || Action == ESamuraiActionId::Light4;
 }
 
 ESamuraiActionId SamuraiCombat::NextLight(ESamuraiActionId Action)
@@ -28,7 +28,7 @@ ESamuraiActionId SamuraiCombat::NextLight(ESamuraiActionId Action)
 
 FName SamuraiCombat::ActionName(ESamuraiActionId Action)
 {
-    static const FName Names[] = { TEXT("None"), TEXT("Move"), TEXT("Jump"), TEXT("Light1"), TEXT("Light2"), TEXT("Light3"), TEXT("Skill"), TEXT("Block"), TEXT("Dodge"), TEXT("Parry"), TEXT("Counter") };
+    static const FName Names[] = { TEXT("None"), TEXT("Move"), TEXT("Jump"), TEXT("Light1"), TEXT("Light2"), TEXT("Light3"), TEXT("Skill"), TEXT("Block"), TEXT("Dodge"), TEXT("Parry"), TEXT("Counter"), TEXT("Light4") };
     const int32 Index = static_cast<int32>(Action);
     return Index >= 0 && Index < UE_ARRAY_COUNT(Names) ? Names[Index] : NAME_None;
 }
@@ -88,7 +88,7 @@ void USamuraiCombatConfig::BuildDefaultActions()
         TEXT("/Game/GhostSamurai_Bundle/GhostSamurai/Katana/Defense/Inplace/GhostSamurai_DefenseL_Loop_Inplace.GhostSamurai_DefenseL_Loop_Inplace"), 0.f, true)->AnimationPlayRate = 1.f;
     USamuraiActionConfig* Dodge = Add(ESamuraiActionId::Dodge, ESamuraiActionLayer::Defense, 0.04f, 0.34f, 0.22f,
         TEXT("/Game/GhostSamurai_Bundle/GhostSamurai/Katana/Apose/Dodge/Inplace/GhostSamurai_APose_Dodge_F_Inplace.GhostSamurai_APose_Dodge_F_Inplace"), 0.f, false);
-    Dodge->AnimationPlayRate = 1.33333f / 0.6f;
+    Dodge->AnimationPlayRate = 1.33333f / 0.85f;
     const auto MontagePath = [](const TCHAR* Name)
     {
         return TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(FString::Printf(TEXT("/Game/SamuraiCombat/Montages/%s.%s"), Name, Name)));
@@ -97,6 +97,7 @@ void USamuraiCombatConfig::BuildDefaultActions()
     FindAction(ESamuraiActionId::Light2)->Montage = MontagePath(TEXT("AM_Light2"));
     FindAction(ESamuraiActionId::Light3)->Montage = MontagePath(TEXT("AM_Light3"));
     FindAction(ESamuraiActionId::Skill)->Montage = MontagePath(TEXT("AM_Skill"));
+    FindAction(ESamuraiActionId::Skill)->bAllowRecoveryMoveCancel = true;
     Dodge->Montage = MontagePath(TEXT("AM_DodgeF"));
     Dodge->DodgeBackwardMontage = MontagePath(TEXT("AM_DodgeB"));
     Dodge->DodgeLeftMontage = MontagePath(TEXT("AM_DodgeL"));
@@ -115,6 +116,15 @@ void USamuraiCombatConfig::BuildDefaultActions()
     Counter->bAllowRecoveryMoveCancel = true;
     Counter->BlendIn = .065f;
     Counter->BlendOut = .16f;
+    USamuraiActionConfig* Finisher = Add(ESamuraiActionId::Light4, ESamuraiActionLayer::Basic, .4f, .35f, 1.35f,
+        TEXT("/Game/SamuraiCombat/Animations/A_Light4_Root.A_Light4_Root"), 60.f, false);
+    Finisher->Montage = MontagePath(TEXT("AM_Light4"));
+    Finisher->AnimationPlayRate = 1.25f;
+    Finisher->BlendIn = .09f;
+    Finisher->BlendOut = .14f;
+    Finisher->WindupTurnRate = 540.f;
+    Finisher->WindupSteerFraction = .8f;
+    Finisher->MaxWindupTurnDegrees = 180.f;
     GuardHitMontages = { MontagePath(TEXT("AM_GuardHit01")), MontagePath(TEXT("AM_GuardHit02")) };
 }
 

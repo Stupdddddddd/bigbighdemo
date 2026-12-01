@@ -1,0 +1,129 @@
+Boris 招式表现与动作响应
+2026-11-14 完成记录：代码与资产已生效，构建、真实接触、动作响应和独立视觉检查已完成。
+
+本文件记录上一轮六招表现与动作响应。后续用户反馈推动了独立移动修订，当前游弋时长、近身处理、导航与步态规则，以及新验证结果，见 Boris游弋与近身移动.txt。本文的3817项历史通过未覆盖持续贴身反向移动，也未证明常态长游弋比例，不能作为当前移动质量的证明。
+
+本轮目标是让敌人观察玩家已经执行的动作，在可读的延迟后改变选择；同时保留贴身主动进攻、招式完整执行、普通格挡/右键弹反/精准反击之间的差别。这里记录的是本项目实现，不是参考游戏的内部 AI 源码或内部数值。
+
+一、设计来源与采用边界
+
+1. 《只狼》制作人 Robert Conkey（Activision）的官方教学，2019-03-21。
+https://blog.playstation.com/2019/03/21/how-to-survive-sekiro-shadows-die-twice-out-tomorrow-on-ps4/
+原文强调把连续弹开与主动攻击结合，根据对手招式连续防御，并按局面选择追近或重新调整距离。本项目采用连贯的攻防接续：普通 Block 不重置敌招，Tap 后短反应结束再进攻，玩家拉开时存在合法追近招；不增加只狼的架势系统。
+
+2. 《鬼武者：剑之道》制作人 Akihito Kadowaki（Capcom）的官方战斗介绍，2026-06-02。
+https://blog.playstation.com/2026/06/02/onimusha-way-of-the-sword-out-september-25-on-ps5-demo-out-today/
+资料分别介绍刀剑碰撞、Parry、Deflect 与 Issen，强调攻防反馈和动作的区别。本项目保留普通格挡、短弹反和精准反击各自的成功条件与表现；长守提高重招偏好，撤退为远距飞扑创造空间，不能将各种防御都变成同一长硬直。
+
+3. 导演 Satoru Nihei 的原始采访，2026-08-25。
+https://blog.playstation.com/2026/08/25/onimusha-way-of-the-sword-interview-demo-update-detailed-new-trailer-revealed/
+导演说明 Break Issen 需要耗尽敌方体力，与传统严格时机的一闪条件不同。本项目仅借鉴“强反馈对应明确成功条件”；没有实现 Break Issen 或体力处决。
+
+上述资料支持战斗方向。本文的观察阈值、延迟、权重、距离与状态机均为本项目自行设计。技术所有权和既有取消矩阵另见 Boris状态机重构参考.txt。
+
+二、招式表现与距离分工
+
+Pressure：Probe、DoubleClaw，承担贴身压制及玩家收招时的合法反击偏好。
+Finisher：HeavyClaw、LeapSlam，承担更清楚的重招承诺和收招。当前表现迁移恢复完整源动作；不能在命中之后立即砍掉动画尾部重新起招。
+GapCloser：LowGrab 与新增 Pounce。LowGrab 继续负责225–265cm的近距突进；Pounce负责480–650cm的远距飞扑，二者不共享同一启动距离。
+
+Pounce 的迁移定义位于 Scripts/SamuraiEnemy/tune_boris_presentation.py：
+- 使用完整 RMB 源动作并调整原有阶段的播放节奏，保留可辨识的准备、腾空、落爪和恢复。
+- 在项目自有副本上额外制作450cm水平根运动曲线。该额外前冲是本项目创作，不能称为原始资源天然含有的450cm位移；供应商资产不改写。
+- 启动范围480–650cm、PreferredRange565cm、冷却6秒、权重1.2、Role=GapCloser。
+- 起招时独立提取首个命中窗之前的根运动，按起始距离与130cm目标间距求绝对缩放，限制0.8–1.25。只在起招时确定一次；后续玩家闪开会令招式打空，不持续追踪改根运动倍率。
+- TrackingEndTime=.36秒；命中通知区间.99–1.15秒；精准弹反基准通知区间.985–1.08秒。时钟均为最终 montage 源时间，之后仍可逐招修改。
+- 真实未防御命中造成30伤害，并走击飞、落地、起身流程；真实普通格挡请求200cm/.35秒后退。墙体等碰撞可以缩短位移。
+- Tap 或精准防御成功取消该实例时，同步清除根运动和接触占用，恢复进入动作前的根运动倍率。
+
+以上是当前迁移脚本与源码定义，不等同于已经完成资产写入或真实命中验收。实际起招范围、接触前位移、墙体截断和表现截图须由本轮报告补齐。
+
+三、玩家行为观察
+
+实现入口：Source/bigbighdemo/Samurai/Enemy/SamuraiEnemyAIController.cpp 的 ObservePlayerBehavior、QueuePlayerCue、GetReadyPlayerCue、ConsumePlayerCue。
+只在目标真实可见时读取 Combat 的已执行 ActionSerial、CurrentAction、CurrentPhase、IsGuardDefenseActive，以及玩家实际速度。没有读取按键按住意图、待执行输入或 BufferedAction。失视清除未完成观察与事件，不能隔墙积累长守时间。
+
+事件                     事实条件                              安全边界上的作用
+SustainedGuard           实际有效防御连续至少.6秒               当前合法 Finisher 权重乘3
+AttackCommitted          一次实际攻击进入Windup/Active          非贴身且Nav有效时变线游弋；贴身则Pressure软偏好
+AttackRecovery           一次实际攻击首次进入Recovery           当前合法Pressure权重乘3；游弋稳定期后可提前结束并反压
+Retreat                  实际向远离Boss方向移动>60cm/s至少.2秒   优先检查当前合法GapCloser；否则接近
+RepeatedTap              本Boss连续两次真实TapParried结果        当前合法Finisher权重乘2.5
+
+AttackCommitted/AttackRecovery 包括 Light1–3、Skill 和 Counter 的真实动作。Whiff 标记仅在实际看见该动作 Windup、且到 Recovery 没有新增 DamageApplicationCount 时成立；不是通过攻击按钮判断打空。
+Retreat 排除 BlockRecoil、Falling、攻击动作、精准防御保持及 IncomingHitFeedback.IsStrongHitReacting；后者覆盖强受击及整个倒地流程。受击造成的地面强制位移不能当作主动后撤。
+RepeatedTap 只统计本Boss真实攻击结束结果，连续结果之间最多相隔4秒；自然完成、精准防御或其他中断会清掉连续计数。仅快速按松右键而没有接触不能生成此事件。
+
+每个事件在观察成立之后，再等待随机.18–.25秒；ReadyAt之后有1秒有效期。AI决策每.05秒采样一次，因此实际消费可能比ReadyAt晚一帧/一轮决策，忙态更可能使事件过期。长守总起始门槛约为.6秒持续观察加该延迟；后撤约为.2秒持续观察加该延迟。
+各事件类别有1.5秒生成冷却。当前优先级：Recovery > Retreat > RepeatedTap > SustainedGuard > AttackCommitted。未成熟事件不能提高招式权重或改变导航；低优先级事件不能抢掉已经成熟的收招机会。
+
+同一次连续长守/后撤一旦消费，便不再重复消费。消费并不保证软偏好的角色最终中选：公平性或随机权重可以选择其他合法招，此时 bLastPlayerResponseMatchedRole=false，但该次事件仍已消费。
+若事实一直持续，而事件因Boss长动作占用未消费就过期，则重新从零观察完整.6/.2秒，再受类别冷却约束生成新事件；不延长旧事件的TTL。不同持续片段有独立episode序号，旧片段迟到消费不能封锁新片段。
+
+四、选择、距离与完整执行
+
+所有偏好都在当前真正合法的候选中生效：MinRange/MaxRange、冷却、视线、攻击高度和朝向门继续有效。Signature与普通招的合法机会防饥饿优先于行为软权重；没有因为玩家举盾就保留一个当前不合法的重招预约。
+
+普通Approach仍接近统一155cm间距，接受半径8cm，不根据随机抽到的远招倒退。TickApproach每轮先检查合法GapCloser再请求导航；Pounce可在480–650cm启动，不必先走到155cm。对静止目标，以420cm/s接近，170cm的范围宽度约提供.40秒的检查机会；最终仍受帧率、朝向、视线、冷却和执行占用限制。Boss忙态穿过该范围、招式冷却中或转身未完成时，可以错过本次机会，这不是允许无视条件强制飞扑的理由。
+
+AttackRecovery 对真正选择有Pressure权重影响，也能提前退出已维持至少.8秒的Orbit。如果原本已经Approach且仍未进入攻击范围，CloseOnPlayerRecovery会继续155cm目标导航；这个原因字段单独不能证明发生了不同战术。Retreat也可能在Pounce范围外先以追近消费，稍后Pounce由独立的当前合法GapCloser检查决定。
+
+AI在Attack、角色额外Recover、Stagger、Airborne及普通离地时只收集观察，不能借此取消动作、重新起招或交还导航。自然执行边界仍是实际Montage Ended，再完成该招PostAttackRecoverySeconds。普通玩家轻击不取消敌人的攻击；真实Tap/精准防御等原有受控机制仍可按明确原因中断。
+失视或越界发生在忙态时，先记录遭遇退出意图，保留当前执行直到释放。停用、死亡、解除控制的明确清理入口仍立即结束接触和导航占用。
+
+五、长游弋
+
+默认总时长1.4–2.2秒，可调最大4秒；普通稳定期.8秒。固定同一次bout的方向，以多个≤35度的短弧段续接导航；不会用一个跨过玩家的大弦代替圆周移动。
+目标半径约320cm，每段只允许半径向目标变化最多35cm。每个投影点必须存在完整、长度受限的Nav路径，每段路径都检查距玩家的安全半径。StrafeSpeed=320cm/s；无阻碍且未被有效打断时，目标是约350–650cm的可见移动，实际距离必须测量，不能仅由速度乘时长声称达标。
+
+入口：自然Finisher结束后玩家打开空间且当前没有就绪近招；合法招全部冷却的空间空档；或成熟的AttackCommitted观察且玩家在155+8cm之外。
+出口：总deadline结束；稳定期之后的成熟Recovery/Retreat或近身出招回应；玩家中心距离≤130cm、失视、非法高度、路径失败、受控立即退出。稳定期只保护普通战术，不阻止真实受击、死亡等清理。
+走到某一弧段终点不会直接结束整段游弋；保持原方向和deadline续接下一段。路径失败不延长时间，也不靠反复更换方向伪造移动。
+
+六、调参位置与诊断
+
+项目根目录：D:\UNREAL PROJECT\bigbighdemo
+配置资产：/Game/SamuraiEnemy/Boris/DA_BorisEnemy
+逐招资产：/Game/SamuraiEnemy/Boris/DA_Boris_Probe、DoubleClaw、HeavyClaw、LeapSlam、LowGrab、Pounce
+注意：各后缀都对应完整的DA_Boris_名称。迁移脚本是tune_boris_presentation.py；旧tune_boris_boss_fsm.py写过短Orbit数值，不能再次运行旧迁移后误以为当前长Orbit配置仍保留。
+
+资产迁移备份说明：本轮迁移曾在Heavy完整源修复成功后中断，因此回退整轮时需对每个资产取本轮最早备份，不能只使用最终成功报告所指的最新目录。Heavy首次修复前的原始恢复点是 D:\UNREAL PROJECT\bigbighdemo\Saved\CodexEnemy\PresentationBackups\20261113-200702-907666，内含 DA_Boris_HeavyClaw.uasset、DA_BorisEnemy.uasset 和 Montages\AM_Boris_HeavyClaw.uasset；目录时间为UTC。后续目录中的Heavy数据资产备份可能已经引用Full版蒙太奇，只能恢复后续反馈调参前的状态。各轮备份均保留，供应商动画和粒子资产未被此次迁移改写。
+
+SamuraiEnemyConfig.h 的 AI|Player Response：
+PlayerResponseDelayMin/Max=.18/.25；PlayerCueLifetimeSeconds=1；PlayerCueCooldownSeconds=1.5；GuardObserveSeconds=.6；RetreatObserveSeconds=.2；RetreatObserveSpeed=60；GuardFinisherWeight=3；RecoveryPressureWeight=3；RetreatGapCloserWeight=4；RepeatedTapFinisherWeight=2.5。
+AI|Boss / AI|Strafe：OrbitMinimumSeconds=.8；OrbitRetrySeconds=.4；StrafeSecondsMin/Max=1.4/2.2；OrbitDistance=320；OrbitSegmentAngle=35；StrafeSpeed=320；ClosePressureDistance=130。
+逐招Move：Role、MinRange/MaxRange、Cooldown、Weight、FollowUpMoves、FollowUpWeightMultiplier、PostAttackRecoverySeconds、TrackingEndTime，以及根运动缩放和受击参数。
+Montage中的EnemyHitWindow定义真实攻击区间；EnemyPrecisionParryWindow定义该招精准弹反基准，RMB窗口仍按相同中心扩展为1.5倍。不要把AI响应延迟当作弹反窗口，也不要用蒙太奇攻击Active阶段代替弹反通知。
+
+运行诊断：PendingPlayerCue、PlayerCueActionSerial、PlayerCueObservedAt/ReadyAt/ExpiresAt；LastPlayerResponse及其ObservedAt/ReadyAt/At/ActionSerial/Reason；PlayerObservationCount、PlayerResponseCount；bLastPlayerResponseMatchedRole、bLastPlayerResponseWasWhiff。
+游弋诊断：StrafeCount、StrafeDirection、StrafeSegmentCount、StrafeTravelDistance、LastStrafeTravelDistance、LastStrafeDuration、StateDeadline。
+起招诊断：LastMoveStartDistance、LastSelectedAttackSerial、LastMoveSelectionReason；配合实际Move、Montage实例、AttackEndCount与结束原因检查。
+
+七、本轮验证结果（2026-11-14）
+
+Development Editor构建成功。资产迁移报告为Saved/CodexEnemy/boris-presentation-assets.json：Heavy与Leap使用完整源末帧，新Pounce只有一次450cm附加root，四个审计源资产文件哈希不变，全部六招命中/弹反通知与原配置一致。通知重链只有约0.03微秒的浮点差异，检查只为时间字段允许1微秒误差，几何与身份字段仍精确一致。
+
+本轮最终成功报告合计3817项、0失败：
+- 原生30/60/120Hz各1216项，共3648项。真实接触、伤害、普通Block、Tap、精防/Counter、墙挡、空挥、免伤、逐招取消、击飞落地起身、完整Montage Ended和根倍率恢复均通过。
+- 连续真实输入PIE共90项：PounceImpact15、Tap21、BossFSM15、Navigation13、Turning12、LowGrabImpact14。
+- 玩家动作响应与长游弋独立PIE共41项：Guard10、Attack11、Retreat9、Orbit11。
+- 独立视觉检查38项：Pounce8、Heavy9、Leap9、TapReaction12；与无GPU读回的连续玩法测试分开统计。
+
+远距Pounce实测：两次分别在635.117cm和486.888cm合法起招，实际接触前前进508.205cm和359.090cm。长按普通格挡实际退后200.057cm；未防御真实扣30点，抬升最高130.640cm，依次经过Airborne、Grounded、GettingUp、None并恢复右键格挡。攻击期间导航停止，根倍率全程不变，弹反/取消后恢复原值。独立原生空挥与墙体夹具通过；本轮未把它说成真实玩家闪避对照。
+
+连续Tap使用真实中键/RMB和必要后撤，12次成功接触覆盖全部六招，生命100。测试从通知窗口安排时机，接触间隔中位数1.05秒、P90 1.10秒；该数值不是所有玩法的固定攻击节奏。
+
+BossFSM真实运行11次自主起招覆盖六招，9次自然结束，1次真实LMB命中敌人收招。同一攻击序号保持阶段、根运动与锁向；正常完成后才重新评估。一次完整游弋1.450秒，实际走423.73cm、切向407.67cm、4段路径，最大面向误差2.59度。独立Orbit场景通过真实短后撤打开重招后的空间，再静止观察：自然游弋1.700秒，实际487.50cm、切向475.40cm、4段，同向并达到原deadline。贴身纯格挡场景仍连续压制，不强制绕圈。
+
+玩家行为的实际结果：Guard场景出现真实Finisher；Attack场景两次真实轻攻击都经过Windup/Active/Recovery，观察到收招后实际选择Pressure；Retreat场景通过真实S/Shift形成径向后撤，之后实际追近；四场景均校验观察来源、反应延迟、安全执行边界、距离、冷却和真实位移。Attack场景生命100，12次Block；这些是分场景行为证据，不是软权重的统计概率证明，也不代表每次长守必重击或每次后撤必飞扑。
+
+转向回归397个有效移动跟踪帧、停转比例0、最大帧步进约5度（受实际DeltaTime×300度/秒限制）；263个攻击锁向后帧额外旋转为0。导航回归经过真实玩家逃离、敌人返场、重新发现移动玩家。旧LowGrab普通Block200cm及未防御击飞/落地/起身流程继续通过。
+
+视觉结果在Docs/Screenshots/BorisPresentation_*：Pounce起跳、较晚飞行和玩家抬升；Heavy/Leap各有Active和完整FullRecovery。帧来自同一真实攻击序号，Heavy/Leap随后真正Completed。临时截图限帧仅用于视觉进程并在退出时恢复，没有保存地图或项目时间配置。拖尾附着正确手侧，收身图无残留；TapReaction图验证实际弹反击退，局部余辉正在衰减。已目视复核静帧，未把它描述为完整人工连续动画或音频混音验收。
+
+源姿轨迹还确认：Pounce双脚约在蒙太奇1.10秒落地，附加root同刻停止。右脚较早接地时存在原动作自身后扫，最后50cm前冲减小该后移量；未因此提前截断脚步源动画。
+
+总索引：Saved/CodexEnemy/boris-presentation-validation-summary.json。
+动作响应索引：Saved/CodexEnemy/boris-responses-summary.json。
+构建日志：Saved/CodexEnemy/build-boris-presentation.log。
+本轮失败的开发中检查不计入总数；过去五招版本的通过数量只作为历史记录。

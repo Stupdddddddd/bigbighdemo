@@ -1,0 +1,17 @@
+{
+  "version": "hit_confirm_v1",
+  "recordings": [
+    {
+      "source_file": "D:\\UNREAL PROJECT\\GrandBlueFantasyDemo\\Content\\SiegfriedRebuild\\Audio\\SW_pl1100_ui_combo_success.uasset",
+      "source_sha256": "38682e40513d417f94fec9adfaac3fd0ef79b63a3edd3b54da4ae07c2263e76f",
+      "archive": "SourceAssets\\CombatAudio\\JustReference\\SW_pl1100_ui_combo_success_38682e40513d.uasset",
+      "owned_path": "/Game/SamuraiCombat/Feedback/Audio/Just/SW_JustSuccess"
+    },
+    {
+      "source_file": "D:\\UNREAL PROJECT\\GrandBlueFantasyDemo\\Content\\SiegfriedRebuild\\Audio\\SW_pl1100_ui_combo_success_finish.uasset",
+      "source_sha256": "ff5f3ed636affa18e52de18dfa44a4abf1ce4c7ff9436620bc287240bb6d8134",
+      "archive": "SourceAssets\\CombatAudio\\JustReference\\SW_pl1100_ui_combo_success_finish_ff5f3ed636af.uasset",
+      "owned_path": "/Game/SamuraiCombat/Feedback/Audio/Just/SW_JustFinish"
+    }
+  ]
+}

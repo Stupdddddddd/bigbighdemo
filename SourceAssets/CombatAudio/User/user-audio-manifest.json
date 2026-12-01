@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "processing": "PCM16 decode; leading silence >20 ms shortened with 10 ms preroll; no gain/resampling/channel/tail changes",
+  "recordings": [
+    {
+      "asset_path": "/Game/SamuraiCombat/Feedback/Audio/User/SW_GuardMetal",
+      "source_filename": "hitting-a-metal-object.mp3",
+      "original_source_path": "C:/Users/19271/Downloads/hitting-a-metal-object.mp3",
+      "archived_source_path": "SourceAssets/CombatAudio/User/Originals/hitting-a-metal-object.mp3",
+      "source_sha256": "e2e7f97c76b941b51a5966a5a7d101c750a0c848fa7d2fb7bdbdec324e0915a7",
+      "wav_path": "SourceAssets/CombatAudio/User/SW_GuardMetal.wav",
+      "wav_sha256": "266b8c0ba5e8f7aa2769a3d61340e285b7b0d8db4857e6dcebc99ee10cb86d35",
+      "sample_rate": 44100,
+      "channels": 2,
+      "sample_width_bytes": 2,
+      "decoded_duration_seconds": 0.8052607709750567,
+      "leading_trim_seconds": 0.0,
+      "duration_seconds": 0.8052607709750567,
+      "frames": 35512,
+      "peak_dbfs": -0.2881,
+      "rms_dbfs": -22.7634
+    },
+    {
+      "asset_path": "/Game/SamuraiCombat/Feedback/Audio/User/SW_LightSwing",
+      "source_filename": "sword-saber-swing-in-the-air.mp3",
+      "original_source_path": "C:/Users/19271/Downloads/sword-saber-swing-in-the-air.mp3",
+      "archived_source_path": "SourceAssets/CombatAudio/User/Originals/sword-saber-swing-in-the-air.mp3",
+      "source_sha256": "b70e4c77bb31f18c5faed1e4d4e4713d0ed30a9046e3699a8d535a5fad6ac6fb",
+      "wav_path": "SourceAssets/CombatAudio/User/SW_LightSwing.wav",
+      "wav_sha256": "a6ec6b8f0de79dce5a9b72b3b5240c622c8acc18e03f2b7ade6000134fb65ad3",
+      "sample_rate": 44100,
+      "channels": 2,
+      "sample_width_bytes": 2,
+      "decoded_duration_seconds": 1.0851473922902495,
+      "leading_trim_seconds": 0.11201814058956916,
+      "duration_seconds": 0.9731292517006803,
+      "frames": 42915,
+      "peak_dbfs": -0.1443,
+      "rms_dbfs": -22.9481
+    },
+    {
+      "asset_path": "/Game/SamuraiCombat/Feedback/Audio/User/SW_SwordCut",
+      "source_filename": "instant-cut.mp3",
+      "original_source_path": "C:/Users/19271/Downloads/instant-cut.mp3",
+      "archived_source_path": "SourceAssets/CombatAudio/User/Originals/instant-cut.mp3",
+      "source_sha256": "b3c0bc27c01c79fbbb327c9956fa4530c214dbe1cd0ddc15c5066748959e9a5a",
+      "wav_path": "SourceAssets/CombatAudio/User/SW_SwordCut.wav",
+      "wav_sha256": "930d43e66c618710cf5a542e66d03c636968a05911c9ec4ab4be0f6227fc1712",
+      "sample_rate": 44100,
+      "channels": 1,
+      "sample_width_bytes": 2,
+      "decoded_duration_seconds": 0.36174603174603176,
+      "leading_trim_seconds": 0.0,
+      "duration_seconds": 0.36174603174603176,
+      "frames": 15953,
+      "peak_dbfs": -1.8359,
+      "rms_dbfs": -30.7746
+    }
+  ]
+}

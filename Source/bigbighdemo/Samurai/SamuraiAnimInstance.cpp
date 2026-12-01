@@ -105,6 +105,7 @@ namespace SamuraiAnimation
      */
     struct FUpperBodyGuardSlot : FAnimNode_Slot
     {
+        float PoseStrength = 1.f;
         FBoneReference Spine;
         TArray<float> BoneWeights;
 
@@ -155,7 +156,7 @@ namespace SamuraiAnimation
                 OutputData, WeightData.SlotNodeWeight, WeightData.TotalNodeWeight);
             for (FCompactPoseBoneIndex Bone : Output.Pose.ForEachBoneIndex())
             {
-                const float Weight = BoneWeights.IsValidIndex(Bone.GetInt()) ? BoneWeights[Bone.GetInt()] : 0.f;
+                const float Weight = BoneWeights.IsValidIndex(Bone.GetInt()) ? BoneWeights[Bone.GetInt()] * PoseStrength : 0.f;
                 if (Weight <= 0.f) { Output.Pose[Bone] = Base.Pose[Bone]; }
                 else if (Weight < 1.f)
                 {
@@ -583,6 +584,9 @@ public:
         FullBodySlot.Source.SetLinkNode(&GuardReactionSlot);
         FullBodySlot.SlotName = TEXT("FullBody");
         FullBodySlot.bAlwaysUpdateSourcePose = true;
+        LightHitSlot.Source.SetLinkNode(&FullBodySlot);
+        LightHitSlot.SlotName = TEXT("IncomingLightHit");
+        LightHitSlot.PoseStrength = .55f;
     }
 
 protected:
@@ -597,7 +601,7 @@ protected:
         FootContactAlphas[0] = FootContactAlphas[1] = 0.f;
     }
 
-    virtual FAnimNode_Base* GetCustomRootNode() override { return &FullBodySlot; }
+    virtual FAnimNode_Base* GetCustomRootNode() override { return &LightHitSlot; }
 
     virtual void GetCustomNodes(TArray<FAnimNode_Base*>& OutNodes) override
     {
@@ -612,6 +616,7 @@ protected:
         OutNodes.Add(&ToLocal);
         OutNodes.Add(&GuardReactionSlot);
         OutNodes.Add(&FullBodySlot);
+        OutNodes.Add(&LightHitSlot);
     }
 
     virtual void PreUpdate(UAnimInstance* Instance, float DeltaSeconds) override
@@ -706,6 +711,7 @@ private:
     FAnimNode_ConvertComponentToLocalSpace ToLocal;
     SamuraiAnimation::FUpperBodyGuardSlot GuardReactionSlot;
     FAnimNode_Slot FullBodySlot;
+    SamuraiAnimation::FUpperBodyGuardSlot LightHitSlot;
     bool bPreviousFalling = false;
     float IKAlpha = 0.f;
     float PelvisOffset = 0.f;
@@ -762,6 +768,7 @@ void USamuraiAnimInstance::NativeInitializeAnimation()
             if (USkeleton* Skeleton = Asset->GetSkeleton())
             {
                 Skeleton->SetSlotGroupName(TEXT("GuardReaction"), TEXT("GuardReactionGroup"));
+                Skeleton->SetSlotGroupName(TEXT("IncomingLightHit"), TEXT("IncomingLightHitGroup"));
             }
         }
     }

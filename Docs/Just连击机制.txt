@@ -1,0 +1,70 @@
+Just 连击机制
+当前版本补充：下文旧第四段的原地眩晕与命中回能，已由远距离击飞、成功起手清空全部能量且不返能替代。第四段独立霸体覆盖全程并抵抗下砸，正常扣血、死亡照常，主动取消或动作结束即解除。新生和“再战”初始能量为一格（默认约 33.3333 / 100），恰好一格按中档处理。当前规则以同目录 Just终结击飞与能量消耗.txt 为准；下列验证计数属于历史版本，本轮新规则待验证。
+版本说明：本文件记录 Just 初版。当前自动转向、高能量完整顿帧时长与霸体规则以同目录 Just转向顿帧与霸体.txt 为准；下文中、高档共用 0.13 秒慢放的描述已被高档新规则替代，中档仍保留。
+更新：2026-12-01
+历史状态：Development Editor / Win64 构建成功；60 Hz 完整 19 场景 / 266 项检查，30 Hz 重点 9 场景 / 144 项检查，合计 410 项通过、0 失败。8 段实际混音录音非静音、削波样本为零。
+
+一、玩家规则
+能量比例按当前 GAS MaxEnergy 计算：低档 [0, 1/3)，中档 [1/3, 2/3)，高档 [2/3, 1]。
+低档保留原普攻：每次实际伤害命中默认获得 4 能量；前三段顿帧分别为 0.045、0.055、0.070 秒，动画速率暂降至原速率的 15%。
+中、高档实际命中时，默认在 0.13 秒内把攻击动画降至原速率的 4%。这段真实顿帧期间新按一次左键，确认一次 Just，立即播放提示音，并预约下一段普攻。
+已确认的下一段 Light1/2/3 实际命中时，获得默认 2 倍能量，即 8 点；奖励属于下一段，确认输入本身不发放能量。空挥、无伤害命中、长按、窗口前后按键均不能获得 Just。
+高档 Light1、Light2、Light3 三段各自命中且各自完成 Just，第三次确认预约 Light4 派生。中途漏掉一次，就无法解锁第四段；普通连击仍按原有规则继续。
+Light4 不再开启 Just 窗口，也不延长三连 Just 记录；其实际命中按基础普攻能量奖励计算。
+原有中档 25% 攻速，以及高档保留攻速并增加 25% 伤害、25% 受伤的规则继续生效。
+
+二、资格与取消
+每段动作开始时分别快照能量档位、攻击速度及伤害倍率。命中产生的能量跨档，从下一段开始生效，不重定时当前动画或判定。
+第四段要求三段各自在开始时已经处于高档；从中档途中升入高档，不能追认前段的高档 Just。
+每个动作序号最多确认一次 Just；连续按键不能重复奖励、播放提示音或覆盖已预约的第四段。
+确认后保留独立的一次性连段意图，等待当前动作合法后摇再执行，不使用普通短预输入的过期时间。当前保护上限为 4 秒真实时间。
+闪避等合法取消、受伤、死亡、激活失败和关卡退出会清理连段资格；取消后重新起手不能继承此前的奖励。普通提前预输入不能在命中后被补算为 Just。
+顿帧只持有当前蒙太奇实例的临时播放速率，到期或取消时恢复；不会通过全局慢速延长 Just 窗口。
+
+三、第四段与 Boris 眩晕
+动作采用 GhostSamurai_APose_SPAttack02_Root 的完整前冲蓄势上挑斩，复制到项目自有资产：
+  /Game/SamuraiCombat/Animations/A_Light4_Root
+  /Game/SamuraiCombat/Montages/AM_Light4
+保留动画根运动；源动画长约 2.633 秒，Active 从 1.10 秒开始，刀刃判定为 1.125–1.250 秒，Recovery 从 1.35 秒开始。以上均为源动画时间，实际播放还受动作速率、能量攻速与顿帧影响。
+Light4 默认基础伤害 60，动作播放倍率 1.25；高档有效倍率与伤害再叠加既有能量加成。后摇遵守普攻取消规则，不能通过普通输入直接调用未解锁的第四段。
+第四段起手可朝第三段实际命中的目标修正方向：目标必须仍存活且水平距离不超过 650 cm；同一击的多个重叠不会反复换目标。玩家明确输入移动方向时优先采用该方向；没有方向且命中目标不可用时，沿用既有锁定瞄准规则。
+自动修正只发生在 Windup 的前 80%，转速上限 540°/秒，相对起手朝向最多修正 180°；进入斩击后停止追踪。对应 Light4 参数为 WindupSteerFraction、WindupTurnRate、MaxWindupTurnDegrees。
+第四段真实命中仍存活、未处于空中反击反应的 Boris 后，中止其攻击、清理待结算攻击接触并停止移动，进入默认 1.1 秒 Stagger。
+眩晕蒙太奇 /Game/SamuraiEnemy/Boris/Montages/AM_Boris_JustStun 使用 Boris 的 Stun_Start；结束时淡出并恢复 AI。死亡、其他明确状态切换和销毁会释放该反应。
+
+四、格挡与能量
+普通持续格挡要求存活且能量大于零；挡住一次默认消耗 12，持续格挡默认每秒消耗 4，能量限制在 0 至当前 MaxEnergy。
+若本次有效格挡恰好耗尽能量，仍保留这一次已确认格挡的击退与反馈；后续接触才按无能量处理。
+能量耗尽后保留格挡姿态和操作入口，但普通敌方攻击必须能造成伤害；Blocking 标签不能绕过能量检查。
+零能量仍允许依照现有接触、朝向及招式许可完成瞬间右键弹反，或按住右键后的左键精准弹反。
+右键成功增加当前 MaxEnergy 的 1/3，左键成功直接补至当前 MaxEnergy。后续继续按住右键仍正常消耗能量。
+旧 PrecisionParryGain、TapParryGain 仅保留资产兼容，不参与奖励计算。调试关闭能量系统时维持原格挡行为。
+
+五、调整入口
+/Game/SamuraiCombat/Energy/DA_SamuraiEnergy：
+  LightHitGain = 4；JustLightHitGainMultiplier = 2（1–4）；
+  JustHitPauseSeconds = 0.13（0–0.25 秒）；JustHitPauseRate = 0.04（0.01–0.2，越小越慢）；
+  GuardDrainPerSecond = 4；BlockHitCost = 12；Maximum = 100。
+/Game/SamuraiCombat/DA_SamuraiCombatConfig 的 Light4：伤害、动作播放倍率、混合及取消属性。
+/Game/SamuraiCombat/Montages/AM_Light4：阶段标记、JustFinisher 命中窗口。
+/Game/SamuraiEnemy/Boris/DA_BorisEnemy：JustStunMontage、JustStunSeconds（0.2–3 秒）。
+玩家 CombatAudio 组件：JustVolume 默认 0.85，JustSuccessAsset、JustFinishAsset 可替换。
+
+六、参考与音效
+参考项目：D:/UNREAL PROJECT/GrandBlueFantasyDemo 的 SiegfriedRebuild。
+参考其离散输入、单次确认、奖励与后续动作分离的组织方式。本项目改为实际伤害顿帧确认，未复制参考项目按动作时间判定及闪避保留派生的规则。
+复用两条独立录音，参考项目保持只读：
+  /Game/SiegfriedRebuild/Audio/SW_pl1100_ui_combo_success
+    → /Game/SamuraiCombat/Feedback/Audio/Just/SW_JustSuccess
+  /Game/SiegfriedRebuild/Audio/SW_pl1100_ui_combo_success_finish
+    → /Game/SamuraiCombat/Feedback/Audio/Just/SW_JustFinish
+普通 Just 使用 Success；第三次高档 Just 解锁第四段时使用 Finish。声音在输入确认时播放，不等下一段命中。
+导入源包与哈希保存在 SourceAssets/CombatAudio/JustReference。资产脚本 author_just_combat_assets.py 需显式 -SamuraiApplyJustAssets -SamuraiApplyEnemyAssets，并在修改已有自有资产前备份。
+
+七、运行验证
+验证入口：Scripts/SamuraiCombat/RunJustCombatValidation.ps1。默认运行全部 19 场景；-FrameRate 30 用于低帧率复测，-Cases 可指定以 + 连接的场景名，-Capture 保存实际游戏画面。
+重点：低档不变、提前/延后/长按/空挥无 Just、中档下一段奖励、高档三次确认及第四段真实命中、取消与跨档、零能量格挡失败而两种弹反有效、眩晕恢复、死亡清理与再战。
+运行报告：Saved/CodexEnemy/just-combat-帧率.json；音效与资产迁移报告不能替代实战验证报告。
+当前汇总：Saved/CodexEnemy/just-combat-summary.json，由 Scripts/SamuraiCombat/summarize_just_combat.py 生成，记录构建、当前 DLL 哈希、两轮实战报告及实际混音测量。
+实测补充：未锁定与真实中键锁定都能命中第四段并进入/退出眩晕；三次顿帧各重复按键不会重复确认。最后一份能量完成格挡后仍后退约 100 cm，下一次零能量持盾接触正常受伤。左键成功瞬间满能量，后续持盾消耗独立计算；右键以 MaxEnergy=100 和 300 分别验证上限的 1/3。死亡后的真实“再战”点击恢复健康、零初始能量和空连段状态。
+完成 60/30 Hz 报告后，可用 Scripts/SamuraiCombat/summarize_just_combat.py 汇总到 Saved/CodexEnemy/just-combat-summary.json，记录 DLL、构建与资产证据，以及实际混音录音的峰值、RMS 和削波样本数。

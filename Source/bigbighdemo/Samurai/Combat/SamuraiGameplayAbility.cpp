@@ -1,7 +1,9 @@
 #include "SamuraiGameplayAbility.h"
+#include "SamuraiEnergyComponent.h"
 #include "SamuraiCombatComponent.h"
 #include "SamuraiCombatConfig.h"
 #include "SamuraiCombatTags.h"
+#include "SamuraiIncomingHitFeedbackComponent.h"
 #include "SamuraiActionPhaseNotify.h"
 #include "SamuraiHitWindowNotifyState.h"
 #include "AbilitySystemComponent.h"
@@ -173,6 +175,7 @@ namespace
         case ESamuraiActionId::Light1: return SamuraiTags::ActionLight1;
         case ESamuraiActionId::Light2: return SamuraiTags::ActionLight2;
         case ESamuraiActionId::Light3: return SamuraiTags::ActionLight3;
+        case ESamuraiActionId::Light4: return SamuraiTags::ActionLight4;
         case ESamuraiActionId::Skill: return SamuraiTags::ActionSkill;
         case ESamuraiActionId::Block: return SamuraiTags::ActionBlock;
         case ESamuraiActionId::Dodge: return SamuraiTags::ActionDodge;
@@ -203,7 +206,10 @@ bool USamuraiGameplayAbility::CanActivateAbility(FGameplayAbilitySpecHandle Hand
     if (!OwnerCombat || (OwnerCombat->GetActiveAbility() && !OwnerCombat->bPreflighting)) return false;
     // This spec is granted, but only a confirmed precision defense may activate it.
     if (Action->Id == ESamuraiActionId::Counter && !OwnerCombat->bStartingCounter) return false;
-    if (Action->Id == ESamuraiActionId::Jump && !Character->CanJump()) return false;
+    if (Action->Id == ESamuraiActionId::Light4 && !OwnerCombat->bStartingJustFollowup) return false;
+    const USamuraiIncomingHitFeedbackComponent* IncomingHit = Character->FindComponentByClass<USamuraiIncomingHitFeedbackComponent>();
+    const bool bQueueGroundedJump = OwnerCombat->bPreflighting && IncomingHit && IncomingHit->IsIncomingKnockdownActive();
+    if (Action->Id == ESamuraiActionId::Jump && !Character->CanJump() && !bQueueGroundedJump) return false;
     const auto RejectConfig = [Action](const FString& AssetPath, const FString& Reason)
     {
         UE_LOG(LogTemp, Warning, TEXT("Samurai action %s rejected: %s | %s"), *SamuraiCombat::ActionName(Action->Id).ToString(), *AssetPath, *Reason);
@@ -303,10 +309,15 @@ void USamuraiGameplayAbility::ActivateAbility(FGameplayAbilitySpecHandle Handle,
     }
     Combat->AbilityStarted(this, Definition->Id);
     ActivationSerial = Combat->ActionSerial;
+    // Snapshot at activation; a tier gain must not retime a running notify
+    // window or overwrite a montage instance's temporary hit pause.
+    USamuraiEnergyComponent* Energy = Character->FindComponentByClass<USamuraiEnergyComponent>();
+    EnergyDamageMultiplier = Energy ? Energy->GetOutgoingDamageMultiplier() : 1.f;
+    EnergySpeedMultiplier = Energy && Definition->bScanWeapon ? Energy->GetAttackSpeedMultiplier() : 1.f;
     if (Definition->RequiresAnimation())
     {
         bUseMontageTimeline = Definition->Id != ESamuraiActionId::Block && !Definition->Montage.IsNull();
-        EffectiveInitialRate = Definition->AnimationPlayRate;
+        EffectiveInitialRate = Definition->AnimationPlayRate * EnergySpeedMultiplier;
         if (bUseMontageTimeline)
         {
             ActionMontage = SelectDirectionalMontage(Definition, Character, Combat->GetRequestedDirection());
@@ -323,6 +334,15 @@ void USamuraiGameplayAbility::ActivateAbility(FGameplayAbilitySpecHandle Handle,
         {
             ActionMontage = UAnimMontage::CreateSlotAnimationAsDynamicMontage(Definition->Animation.Get(), Combat->Config->MontageSlot,
                 Definition->BlendIn, Definition->BlendOut, 1.f, Definition->Id == ESamuraiActionId::Block ? 10000 : 1);
+        }
+        if (ActionMontage && Combat->bStartingHitRecoveryDodge)
+        {
+            // Keep directional clips and gameplay notifies; blend this recovery
+            // without mutating shared dodge assets or changing normal dodges.
+            ActionMontage = DuplicateObject<UAnimMontage>(ActionMontage, this);
+            ActionMontage->SetFlags(RF_Transient);
+            ActionMontage->BlendIn.SetBlendTime(.14f);
+            ActionMontage->BlendIn.SetBlendOption(EAlphaBlendOption::Cubic);
         }
         if (!ActionMontage || ActorInfo->AbilitySystemComponent->PlayMontage(this, ActivationInfo, ActionMontage, EffectiveInitialRate) <= 0.f)
         {
@@ -345,8 +365,16 @@ void USamuraiGameplayAbility::ActivateAbility(FGameplayAbilitySpecHandle Handle,
             return;
         }
     }
+    // Activation and montage ownership succeeded. Preserve the offensive
+    // snapshots above, then commit the one-use finisher's entire energy cost.
+    if (Definition->Id == ESamuraiActionId::Light4 && (!Energy || !Energy->ConsumeForJustFinisher(ActivationSerial)))
+    {
+        EndAbility(Handle, ActorInfo, ActivationInfo, false, true);
+        return;
+    }
     AddOwnedTag(ActionTag(Definition->Id));
     AddOwnedTag(LayerTag(Definition->Layer));
+    if (Definition->Id == ESamuraiActionId::Dodge) AddOwnedTag(SamuraiTags::Invulnerable);
     if (Definition->Id == ESamuraiActionId::Jump) Character->Jump();
     EnterPhase(ESamuraiActionPhase::Windup);
 }
@@ -535,6 +563,13 @@ void USamuraiGameplayAbility::ReleaseHeldAction()
         EnterPhase(ESamuraiActionPhase::Recovery);
 }
 
+void USamuraiGameplayAbility::SetGuardDefenseEnabled(bool bEnabled)
+{
+    if (!IsActive() || bCleaningUp || !Definition || Definition->Id != ESamuraiActionId::Block) return;
+    if (bEnabled && Phase == ESamuraiActionPhase::Active && !bReleased) AddOwnedTag(SamuraiTags::Blocking);
+    else RemoveOwnedTag(SamuraiTags::Blocking);
+}
+
 void USamuraiGameplayAbility::Landed()
 {
     if (IsActive() && Definition && Definition->Id == ESamuraiActionId::Jump && Phase != ESamuraiActionPhase::Recovery)
@@ -545,7 +580,9 @@ void USamuraiGameplayAbility::RemoveActiveResources()
 {
     CloseDamageWindow();
     RemoveOwnedTag(SamuraiTags::Blocking);
-    RemoveOwnedTag(SamuraiTags::Invulnerable);
+    // Dodge owns invulnerability until its full animation ends or is cancelled.
+    if (bCleaningUp || !Definition || Definition->Id != ESamuraiActionId::Dodge)
+        RemoveOwnedTag(SamuraiTags::Invulnerable);
     if (DodgeTask)
     {
         DodgeTask->EndTask();

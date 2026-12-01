@@ -1,0 +1,74 @@
+右键弹反击飞与技能派生（2026-11-15）
+
+本轮行为
+右键弹反仍按当前10/60秒的输入窗口和逐招怪物弹反通知判定，本轮改变成功后的表现和派生。
+所有Boris招式采用同一右键弹反处理，包括左右普攻十连击：成功后立即终止整招，清理剩余判定，不再短暂后仰后续下一击。
+Probe、DoubleClaw、MarchingFlurry、HeavyClaw、LowGrab、Pounce、LeapSlam均遵循这一规则。
+左键精准弹反仍使用原有精准防御和Counter流程；与右键成功后获得的技能派生资格分开处理。
+
+向后击飞与落地
+删除右键成功后的Recall瘫痪流程，先进入指定动画：
+/Game/ParagonBoris/Characters/Heroes/Boris/Animations/Knockback_Bwd.Knockback_Bwd
+该源动画为根骨静止的空中姿态，使用前0.56秒；其自身不额外移动模型，避免胶囊、锁定点和血条错位。
+实际位移由CharacterMovement的JumpForce根运动源驱动：默认向远离玩家的方向移动260cm，用时0.56游戏秒，胶囊轨迹最大抬升参数48cm。
+Boris面向玩家向后飞。完整胶囊扫掠处理墙体和障碍物；有障碍物时允许实际距离小于260cm，不穿墙或强制传送到终点。
+仅在真正落地后播放Jump_Land_Recovery的0～0.64秒前段，以约0.50游戏秒完成缓冲和站起，然后交还AI。
+若尚未触地，则保持空中击退姿态，不按计时器提前站立。死亡、禁用AI、离开世界会清除反应控制。
+右键击飞期间，玩家命中仍造成真实伤害，但普通受击不会抢掉正在播放的击飞和落地动作；死亡与原有精准反击控制仍有更高优先级。
+旧Recall动画源文件和供应商素材均未修改。
+
+顿帧与镜头
+右键成功时立即加入0.065真实秒的强顿帧，世界时间倍率为0.035，随后平滑恢复；在命中后约0.20真实秒结束时间缩放。
+采用同一个世界时间缩放同时控制动画、胶囊位移和攻击运动，避免角色姿态暂停但敌人仍滑行。
+输入和镜头使用真实时间继续更新，可以在顿帧中按下派生输入。
+复用现有精准弹反的双人构图和接触点聚焦，右键特写保持参数为0.34真实秒；保留双方动作可读性，并平滑退出。
+接触点同时出现明亮弹刀火花。死亡、控制权丢失、离开世界时归还本组件持有的时间缩放。
+
+成功后的左键派生
+每次右键弹反成功获得一次技能派生资格，有效期1.15游戏秒。
+资格有效时按左键，触发当前F键使用的Skill动作；无论此时仍按住右键还是已经松开右键，都优先进入该派生。
+复用F技能的动画、根运动、攻击判定和伤害，不创建另一个技能副本，也不自动增加伤害。
+资格只在技能实际启动后消耗。技能无法启动时不应因为一次被拒绝的按键而丢掉资格。
+超时、目标死亡、玩家受伤或相关动作清理会使资格失效；没有有效资格时，左键回到原有普攻或按住格挡时的精准弹反输入。
+该资格只允许一次派生，不能通过连按左键重复施放。
+
+F技能与派生技能的后摇
+两种入口使用同一个Skill，因此取消规则完全一致。
+技能进入Recovery后，闪避和格挡可以立即取消后摇。
+移动和普攻在Recovery开始约0.06游戏秒后可以接续；原有攻击起手和攻击生效阶段的保护仍保留。
+本轮不把技能的攻击生效阶段变成可任意取消，也不改变原有Counter挑空下砸派生的专属保护。
+
+斩击线可见性
+斩击线继续由确认造成伤害的真实命中触发，并跟随实际受击骨骼。
+从受击区域沿相机朝向寻找物理体外表面，把斩击线放在朝向镜头的一侧，并额外留出14cm表面间距，避免生成在Boris身体内部。
+每帧随受击骨骼和视角重新确定表面位置，角色后仰或镜头移动时也保持可见。
+斩击线长度参数180cm、宽度参数8cm、持续时间0.24真实秒，使用外层亮色弧线和更亮的细芯。
+不同普攻和技能仍保留不同斩切方向。没有真实伤害的挥空、格挡或重复判定不会凭空生成斩击线。
+
+调整入口
+/Game/SamuraiEnemy/Boris/DA_BorisEnemy：TapParryKnockbackDistance、TapParryKnockbackDuration、TapParryKnockbackHeight、TapParryRecoverySeconds；TapParryReaction与TapParryLandingMontage分别引用空中和落地蒙太奇。
+/Game/SamuraiEnemy/Boris/Montages/AM_Boris_TapKnockback：FullBody槽、Knockback_Bwd前段、0.56秒空中姿态。
+/Game/SamuraiEnemy/Boris/Montages/AM_Boris_TapLanding：FullBody槽、Jump_Land_Recovery前段、0.50秒落地站起。
+/Game/SamuraiEnemy/Boris下七个DA_Boris招式：ContinueAfterTapParry已关闭；运行时代码也统一终止被右键弹反的攻击。
+/Game/SamuraiCombat/DA_SamuraiCombatConfig：TapFollowupSeconds=1.15、SkillRecoveryCancelSeconds=0.06；Skill动作的后摇移动取消配置。
+USamuraiCombatConfig::BuildDefaultActions：未指定Combat Config时的原生默认动作，保持与上述资产一致。
+玩家PrecisionFeedback组件：TapHitStopSeconds=0.065、TapTimeScale=0.035、TapTimeReleaseSeconds=0.20、TapCloseupSeconds=0.34。
+玩家WeaponImpact组件：SlashLength=180、SlashWidth=8、SurfaceClearance=14、SlashLifetime=0.24。
+EnemyCharacter运行时诊断：TapParryKnockbackActive、TapParryLanding、TapParryKnockbackCount、LastTapParryTravel、LastTapParryHeight、LastTapParryOrigin。
+
+资产脚本与验证
+Scripts/SamuraiEnemy/author_tap_knockback.py：创建自有击飞与落地蒙太奇、设置Boris配置、统一七招右键处理；修改前备份自有资产。
+该脚本运行参数：-SamuraiApplyEnemyAssets -SamuraiApplyTapKnockback。
+Scripts/SamuraiCombat/author_tap_player.py：同步玩家派生资格与技能后摇参数。
+Scripts/SamuraiCombat/RunTapReworkValidation.ps1：真实PIE碰撞、映射鼠标输入、GAS伤害、根运动位移、镜头与时间缩放、后摇取消和斩击线验证。
+60Hz完整检查：& Scripts/SamuraiCombat/RunTapReworkValidation.ps1 -FrameRate 60
+30Hz完整检查：& Scripts/SamuraiCombat/RunTapReworkValidation.ps1 -FrameRate 30
+带截图检查：& Scripts/SamuraiCombat/RunTapReworkValidation.ps1 -FrameRate 60 -Capture
+可通过-Cases指定以加号连接的场景，例如-Cases 'probe+flurry+follow_held+follow_released+wall'。
+报告：Saved/CodexEnemy/tap-rework-60.json、tap-rework-30.json；截图：Saved/CodexEnemy/TapRework。
+资产迁移报告：Saved/CodexEnemy/tap-knockback-assets.json、tap-player-assets.json。
+最终Development Editor / Win64编译成功。60Hz完整14场景239项、30Hz重点5场景71项，共19场景310项检查通过，0失败。
+验证包括Probe与十连击统一中断、实际退距约260.05cm、离地弧线与真实落地、墙体截停、按住/松开右键后左键派生的实际伤害、普通F与派生F后摇取消、主动攻击阶段保护、资格过期、左键精准派生回归、顿帧物理同步与时间恢复、原有火花音效，以及两方向斩击线的可见表面定位。
+已目视检查30Hz截图：顿帧特写中双方可见，击飞落地位置拉开距离，两方向斩击线清楚显示于体表前方。
+移动取消检测采用实际根运动所有权、武器判定和松键制动后的位移/速度，避免将随镜头转向的正常侧移误认为残留根运动。
+汇总：Saved/CodexEnemy/tap-rework-summary.json；含最终DLL的SHA256。重建入口：Scripts/SamuraiCombat/summarize_tap_rework.py。

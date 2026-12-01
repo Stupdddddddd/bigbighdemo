@@ -90,11 +90,15 @@ bool USamuraiAirborneReactionComponent::LaunchFromCounter(AActor* Attacker, int3
     ActiveCounterSerial = CounterSerial;
     LaunchOrigin = GetOwner()->GetActorLocation();
     LaunchHeight = FMath::Clamp(Height, 1.f, 2000.f);
-    LaunchTravel = Attacker->GetActorForwardVector().GetSafeNormal2D() * FMath::Clamp(ForwardDistance,0.f,1000.f)
+    LaunchDirection = Attacker->GetActorForwardVector().GetSafeNormal2D();
+    if (LaunchDirection.IsNearlyZero()) LaunchDirection = FVector::ForwardVector;
+    LaunchTravel = LaunchDirection * FMath::Clamp(ForwardDistance,0.f,1000.f)
         + FVector(0.f,0.f,LaunchHeight);
     RiseDuration = FMath::Clamp(RiseSeconds, .03f, 5.f);
     HoldDuration = FMath::Clamp(HoldSeconds, 0.f, 5.f);
     PeakHeight = 0.f;
+    ReboundPeakHeight = 0.f;
+    bSlamGroundImpactArmed = bSlamGroundImpactConsumed = false;
     VerticalVelocity = 0.f;
     PhaseElapsed = 0.f;
     bOwnerDead = false;
@@ -109,7 +113,8 @@ bool USamuraiAirborneReactionComponent::LaunchFromCounter(AActor* Attacker, int3
 bool USamuraiAirborneReactionComponent::SlamFromCounter(AActor* Attacker, int32 CounterSerial, float DownSeconds)
 {
     if (!GetOwner() || !GetOwner()->HasAuthority() || !OwnsReaction(Attacker, CounterSerial)
-        || State == ESamuraiAirborneReactionState::Slamming || IsActorDead(Attacker) || IsActorDead(GetOwner())
+        || State == ESamuraiAirborneReactionState::Slamming || State == ESamuraiAirborneReactionState::Rebounding
+        || IsActorDead(Attacker) || IsActorDead(GetOwner())
         || !FMath::IsFinite(DownSeconds) || DownSeconds <= 0.f || !ResolveCapsule()) return false;
     TakeCharacterControl();
     bNativeCharacterFall = false;
@@ -125,6 +130,62 @@ bool USamuraiAirborneReactionComponent::SlamFromCounter(AActor* Attacker, int32 
     return true;
 }
 
+bool USamuraiAirborneReactionComponent::ArmSlamGroundImpact(AActor* Attacker, int32 CounterSerial)
+{
+    // Generic reaction commands and direct physical tests are deliberately not
+    // enough: only Combat's already-accepted damage path can reach this method.
+    if (!GetOwner() || !GetOwner()->HasAuthority() || !OwnsReaction(Attacker, CounterSerial)
+        || State != ESamuraiAirborneReactionState::Slamming || bSlamGroundImpactConsumed
+        || IsActorDead(Attacker) || IsActorDead(GetOwner())) return false;
+    bSlamGroundImpactArmed = true;
+    return true;
+}
+
+void USamuraiAirborneReactionComponent::HandleGroundContact(const FHitResult& Hit)
+{
+    AActor* Attacker = CounterSource.Get();
+    const int32 ImpactSerial = ActiveCounterSerial;
+    if (!Hit.IsValidBlockingHit() || Hit.ImpactNormal.Z < SamuraiAirborne::GroundNormalZ
+        || !bSlamGroundImpactArmed || bSlamGroundImpactConsumed || bOwnerDead
+        || !OwnsReaction(Attacker, ImpactSerial) || IsActorDead(Attacker) || IsActorDead(GetOwner()))
+    {
+        FinishLanding();
+        return;
+    }
+
+    // Consume before the event: a reentrant cancel/death/new reaction must never
+    // emit this lease's impact twice. LandingCount still counts final recovery,
+    // not this intermediate contact and then the rebound's second landing.
+    bSlamGroundImpactArmed = false;
+    bSlamGroundImpactConsumed = true;
+    if (!bControllingCharacter && CharacterMovement.IsValid()) TakeCharacterControl();
+    if (!OwnsReaction(Attacker, ImpactSerial))
+    {
+        // Character movement-mode callbacks can synchronously cancel/reset the
+        // lease. Do not overwrite a replacement reaction or restart its bounce.
+        if (ActiveCounterSerial == INDEX_NONE && !bOwnerDead && bControllingCharacter)
+            ReleaseCharacterControl(State == ESamuraiAirborneReactionState::Idle);
+        return;
+    }
+    if (IsActorDead(GetOwner())) { HandleOwnerDeath(); return; }
+    if (IsActorDead(Attacker)) { BeginFall(true); return; }
+    bNativeCharacterFall = false;
+    ReboundOrigin = GetOwner()->GetActorLocation();
+    ReboundHeight = FMath::Clamp(FMath::IsFinite(GroundReboundHeight) ? GroundReboundHeight : 36.f, 1.f, 80.f);
+    ReboundDuration = FMath::Clamp(FMath::IsFinite(GroundReboundSeconds) ? GroundReboundSeconds : .30f, .15f, .6f);
+    ReboundTravel = LaunchDirection * FMath::Clamp(FMath::IsFinite(GroundReboundDistance) ? GroundReboundDistance : 55.f, 0.f, 120.f);
+    ReboundPeakHeight = 0.f;
+    VerticalVelocity = 4.f * ReboundHeight / ReboundDuration;
+    PhaseElapsed = 0.f;
+    State = ESamuraiAirborneReactionState::Rebounding;
+    ++GroundImpactCount;
+    ++GroundReboundCount;
+    SetComponentTickEnabled(true);
+    OnSlamGroundImpact.Broadcast(Attacker, GetOwner(), ImpactSerial, Hit.ImpactPoint, Hit.ImpactNormal);
+    // No writes after broadcasting: listeners may cancel, kill or replace this
+    // reaction synchronously. Every subsequent substep checks the current state.
+}
+
 bool USamuraiAirborneReactionComponent::CancelCounterReaction(AActor* Attacker, int32 CounterSerial)
 {
     if (!GetOwner() || !GetOwner()->HasAuthority() || !OwnsReaction(Attacker, CounterSerial)) return false;
@@ -134,6 +195,7 @@ bool USamuraiAirborneReactionComponent::CancelCounterReaction(AActor* Attacker, 
 
 void USamuraiAirborneReactionComponent::InvalidateLease()
 {
+    bSlamGroundImpactArmed = false;
     CounterSource.Reset();
     ActiveCounterSerial = INDEX_NONE;
 }
@@ -352,10 +414,17 @@ void USamuraiAirborneReactionComponent::Step(float DeltaTime)
     {
         if (UCharacterMovementComponent* Movement = CharacterMovement.Get())
         {
-            if (Movement->IsMovingOnGround()) FinishLanding();
+            if (Movement->IsMovingOnGround()) HandleGroundContact(Movement->CurrentFloor.HitResult);
         }
         return;
     }
+    const ESamuraiAirborneReactionState StepState = State;
+    const int32 StepSerial = ActiveCounterSerial;
+    const TWeakObjectPtr<AActor> StepSource = CounterSource;
+    const auto IsSameReaction = [&]()
+    {
+        return State == StepState && ActiveCounterSerial == StepSerial && CounterSource == StepSource;
+    };
     PhaseElapsed += DeltaTime;
     const FVector Before = GetOwner()->GetActorLocation();
     FVector Delta = FVector::ZeroVector;
@@ -389,17 +458,28 @@ void USamuraiAirborneReactionComponent::Step(float DeltaTime)
         VerticalVelocity = FMath::Max(VerticalVelocity - FMath::Max(100.f,FallGravity) * DeltaTime, -FMath::Max(500.f,MaximumFallSpeed));
         Delta.Z = (OldVelocity + VerticalVelocity) * .5f * DeltaTime;
     }
+    else if (State == ESamuraiAirborneReactionState::Rebounding)
+    {
+        const float Alpha = FMath::Clamp(PhaseElapsed / ReboundDuration, 0.f, 1.f);
+        const float PlanarAlpha = 1.f - FMath::Square(1.f - Alpha);
+        const FVector Desired = ReboundOrigin + ReboundTravel * PlanarAlpha
+            + FVector(0.f, 0.f, 4.f * ReboundHeight * Alpha * (1.f - Alpha));
+        Delta = Desired - Before;
+    }
     FHitResult Hit;
     MoveSwept(Delta, Hit);
+    if (!IsSameReaction()) return;
     const FVector ActualDelta = GetOwner()->GetActorLocation() - Before;
     if (State != ESamuraiAirborneReactionState::Falling && DeltaTime > SMALL_NUMBER)
         VerticalVelocity = ActualDelta.Z / DeltaTime;
     PeakHeight = FMath::Max(PeakHeight, static_cast<float>(GetOwner()->GetActorLocation().Z - LaunchOrigin.Z));
+    if (State == ESamuraiAirborneReactionState::Rebounding)
+        ReboundPeakHeight = FMath::Max(ReboundPeakHeight, static_cast<float>(GetOwner()->GetActorLocation().Z - ReboundOrigin.Z));
     if (Hit.IsValidBlockingHit())
     {
         if (Delta.Z < 0.f && Hit.ImpactNormal.Z >= SamuraiAirborne::GroundNormalZ)
         {
-            FinishLanding();
+            HandleGroundContact(Hit);
             return;
         }
         if (State == ESamuraiAirborneReactionState::Rising && Hit.ImpactNormal.Z < -.1f)
@@ -409,15 +489,31 @@ void USamuraiAirborneReactionComponent::Step(float DeltaTime)
             VerticalVelocity = 0.f;
             return;
         }
+        if (State == ESamuraiAirborneReactionState::Rebounding && Delta.Z > 0.f && Hit.ImpactNormal.Z < -.1f)
+        {
+            // The short arc cannot push through a low ceiling. Its downward
+            // recovery remains a normal physical fall with no second impact.
+            BeginFall(false);
+            return;
+        }
         // Slide only the unconsumed, non-floor displacement; each slide is swept.
         const FVector Slide = FVector::VectorPlaneProject(Delta - ActualDelta, Hit.ImpactNormal);
         if (!Slide.IsNearlyZero())
         {
             FHitResult SlideHit;
             MoveSwept(Slide, SlideHit);
+            if (!IsSameReaction()) return;
+            if (State == ESamuraiAirborneReactionState::Rebounding)
+                ReboundPeakHeight = FMath::Max(ReboundPeakHeight, static_cast<float>(GetOwner()->GetActorLocation().Z - ReboundOrigin.Z));
             if (Slide.Z < 0.f && SlideHit.IsValidBlockingHit() && SlideHit.ImpactNormal.Z >= SamuraiAirborne::GroundNormalZ)
             {
-                FinishLanding();
+                HandleGroundContact(SlideHit);
+                return;
+            }
+            if (State == ESamuraiAirborneReactionState::Rebounding && Slide.Z > 0.f
+                && SlideHit.IsValidBlockingHit() && SlideHit.ImpactNormal.Z < -.1f)
+            {
+                BeginFall(false);
                 return;
             }
         }
@@ -428,11 +524,26 @@ void USamuraiAirborneReactionComponent::Step(float DeltaTime)
         PhaseElapsed = 0.f;
         VerticalVelocity = 0.f;
     }
-    else if (State == ESamuraiAirborneReactionState::Slamming && PhaseElapsed >= SlamDuration)
+    else if ((State == ESamuraiAirborneReactionState::Slamming && PhaseElapsed >= SlamDuration)
+        || (State == ESamuraiAirborneReactionState::Rebounding && PhaseElapsed >= ReboundDuration))
     {
         FVector Landing;
         FHitResult Ground;
-        if (FindGround(Landing, Ground, 4.f)) FinishLanding();
+        if (FindGround(Landing, Ground, 4.f))
+        {
+            if (bSlamGroundImpactArmed)
+            {
+                // FindGround is only a prediction. Advance a collision-swept
+                // capsule into the contact skin before confirming the impact.
+                FHitResult Contact;
+                MoveSwept(Landing - GetOwner()->GetActorLocation() - FVector(0.f, 0.f, 2.f * SamuraiAirborne::ContactSkin), Contact);
+                if (!IsSameReaction()) return;
+                if (Contact.IsValidBlockingHit() && Contact.ImpactNormal.Z >= SamuraiAirborne::GroundNormalZ)
+                    HandleGroundContact(Contact);
+                else BeginFall(false);
+            }
+            else FinishLanding();
+        }
         else BeginFall(false);
     }
 }

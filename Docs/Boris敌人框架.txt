@@ -1,0 +1,552 @@
+Boris 敌人框架、根运动与战斗反馈
+更新日期：2026-11-14
+
+最新移动规则：以 Boris游弋与近身移动.txt 为准。该轮将游弋改为5–7秒、稳定期2.5秒、220cm/s、360cm目标半径；完整Finisher后优先游弋，贴身拥挤同侧退出，持续Actor路径与共享Jog步态消除反复停走；已知目标保持真实LOS追踪。下文此前1.4–2.2秒游弋、130cm立即退出及持续举盾不触发等表述属于上一版历史，不再作为当前移动合同。
+
+当前六招表现与状态机入口（2026-11-14）
+
+本轮最终验收：3817项、0失败。原生3648、连续玩法90、动作响应41、独立视觉38；完整来源、分项报告和实测距离见同目录Boris招式表现与动作响应.txt。
+
+战斗参考按用户要求为《只狼》《鬼武者：剑之道》。来源与具体映射见同目录 Boris状态机重构参考.txt。实现采用原生 C++ 分层状态机；调参继续放在 DA_BorisEnemy 和各个 DA_Boris_* 中。
+Encounter：休眠、交战、失视调查、返场、停用、死亡。
+Combat：警戒、评估、接近、短补位、游弋、招式执行、受控反应。
+AttackPhase：前摇、有效命中、连段间隔、收招；阶段读取实际动画源时间。两拳的 Link 属于同一招，普通格挡不会切断；动画真正 Ended 后才释放控制权。
+
+近身从当前合法距离且冷却就绪的招式中选择。Approach统一接近155cm，途中可在各自合法范围使用LowGrab或Pounce；过近或近招冷却时只做最近就绪距离的小幅补位，不为随机远招后退。跟进关系与玩家行为观察均为合法候选的偏好，不能绕过距离、视线、朝向和冷却。
+游弋由重招后空间、冷却空档或成熟的玩家出招观察触发，总时长1.4–2.2秒、稳定期0.8秒，以固定方向续接短弧导航；不是每完成固定招数必绕圈。Tap后短反应结束提高合法Pressure权重但保留重招候选，跟进上下文1.5秒过期。实际玩家观察先等待0.18–0.25秒，执行忙态只观察不消费，不取消承诺中的攻击。
+F1调试HUD显示Encounter / Combat / AttackPhase、原因、距离和时限。当前自主行为入口为RunEnemyPIEValidation.ps1 -BossFSM；玩家反应独立入口为RunBorisResponseValidation.ps1 -Case Guard|Attack|Retreat|Orbit。当前表现参数和采用边界以同目录Boris招式表现与动作响应.txt为准；旧Pressure/RootMotionAI/LeapVisibility仅保留历史。
+
+一、目标与设计来源
+
+项目已有ParagonBoris网格、移动和战斗动画已接入Samurai战斗系统。当前六招以动画根运动推动真实胶囊；LowGrab与Pounce分别在自有序列上另加100cm、450cm设计前冲，真实命中可击飞玩家并衔接落地/起身，普通Block请求后退200cm。Heavy/Leap恢复完整源收身。AI根据合法距离、冷却和成熟的玩家观察选招，完整执行后再决策。普通轻击保持敌人原移动/攻击并叠加全身抖动；Tap短退、独立精防Counter和空中反应保留。
+
+入口：
+- 新测试地图：/Game/SamuraiEnemy/Maps/L_BorisCombatArena
+- 可拖入有 NavMesh 地图的敌人蓝图：/Game/SamuraiEnemy/Boris/BP_BorisEnemy
+- 敌人总配置：/Game/SamuraiEnemy/Boris/DA_BorisEnemy
+- 玩家操作：新按下右键可短窗弹反，继续按住则普通格挡；格挡时左键仍为原有精防与 Counter，中键锁定，F1 查看调试信息。
+- 原测试地图 /Game/Samurai3C/Maps/L_SamuraiMovement 保留；独立场景提供敌人战斗入口。
+
+当前战斗参考为《只狼》《鬼武者：剑之道》，原作者资料与适配边界详见Boris状态机重构参考.txt及Boris招式表现与动作响应.txt。下列Epic和示例工程用于底层实现；旧节奏研究明确标为历史：
+
+1. Epic Action RPG：Melee Abilities in ARPG
+   https://dev.epicgames.com/documentation/en-us/unreal-engine/melee-abilities-in-arpg?application_version=4.27
+   参考其“蒙太奇通知控制武器命中时段，碰撞事件交给能力系统提交 Gameplay Effect，动作中断时清理”的分层方式。沿用本项目现有 GAS 生命值和防御接收流程。
+
+2. Tom Looman：Project Orion / Action Roguelike
+   https://tomlooman.com/unreal-engine-sample-game-action-roguelike/
+   https://github.com/tomlooman/ActionRoguelike
+   参考原作者 Monster Melee Behavior Flow 中“距离决策→接近→启动攻击动作→蒙太奇内碰撞→提交伤害”的组织方式。本 Demo 使用原生轻量状态机承载高层决策，保持少量可调招式的决策路径清晰。
+
+3. Epic：Animation Notifies
+   https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-notifies-in-unreal-engine
+   Notify State 提供可在动画时间轴上编辑的起止区间，可按帧对齐。项目将命中窗口与精准弹反窗口分开，便于分别调整接触时段和防御难度。
+
+4. 历史研究（2026-11-13）：Benjamin Le Moullec，Designing Memorable Boss Fights — Lessons from Furi
+   https://cronosthenewdawndesign.substack.com/p/designing-memorable-boss-fights-lessons
+   初版曾据此设置自然完成 2–3 招后的短游弋。这是已被状态机重构替换的项目调参，不是 Furi 公开参数，也不是当前战斗设计依据。
+
+5. 历史研究（2026-11-13）：Michael Dawe，Beyond the Kung-Fu Circle（Game AI Pro）
+   https://www.gameaipro.com/GameAIPro/GameAIPro_Chapter28_Beyond_the_Kung-Fu_Circle_A_Flexible_System_for_Managing_NPC_Attacks.pdf
+   原作者讨论逐招最小/最大范围。旧实现曾先准备一招再移入该招距离；当前已改为稳定接近、在实际合法范围内选招，不保留这套旧的按招导航策略。逐招范围数据本身仍有效。
+
+6. Epic：Root Motion
+   https://dev.epicgames.com/documentation/en-us/unreal-engine/root-motion-in-unreal-engine
+   根运动经 CharacterMovement 驱动角色而不是仅让网格离开胶囊。当前使用 Root Motion from Montages Only；保持 Walking，由地面运动与碰撞处理水平位移，不为跃砸外观切换到 Flying。
+
+二、各层职责
+
+敌人角色：承载骨骼网格、胶囊、CharacterMovement、ASC、生命属性和空中反应组件。
+AI Controller：感知与导航，执行高层状态转换，决定何时启动哪一招。
+招式 Data Asset：选择条件、权重、冷却、伤害、播放速度及允许跟踪目标的截止位置。
+攻击组件：当前蒙太奇实例和动作序号、窗口读取、真实拳部扫掠、逐段去重、伤害提交及取消清理。
+动画实例：静止与四向移动混合，FullBody 槽播放攻击和反应蒙太奇。
+
+当前决策采用三层合同：Controller 的 Encounter 管遭遇生命周期，Combat 管警戒/评估/接近/补位/游弋/执行/反应；AttackComponent 的 AttackPhase 管同一蒙太奇的 Windup、Active、Link、Recovery。角色原有 Idle、Alert、Chase、Pressure、Strafe、Attack、Recover、Stagger、Airborne、ReturnHome、Dead 保留为动画和物理执行的兼容状态，不再与 Controller 共用一个决策状态机。
+死亡和空中受控状态优先于攻击与导航。受到精准弹反后终止当前攻击；落地后应重新进入可读的战斗节奏，不能在恢复导航的同一刻补发旧招伤害。
+
+AI 根据视野发现玩家，超过650cm以500cm/s追击，650cm内以420cm/s接近；180cm进入、200cm退出Melee仅作距离诊断。普通接近目标为 EngagementDistance=155cm、接受半径8cm。每招 MinRange/MaxRange 是起招硬门；PreferredRange 保留为资源测量/独立测试的参考站距，不再让AI为随机选中的招式倒退或反复换目标。过近或近招冷却时，Reposition 只移到最近就绪合法区间，不为GapCloser倒退制造机会；高度非法时先导航解决高度。
+自然完成后的 FollowUpMoves 只提高当前合法后续招权重，默认倍率2；重复同招权重倍率0.35，合法机会被跳过时增加软权重。Probe冷却0仍遵守任何手工改写的冷却。LeapSlam 的 bSignatureMove=true、MaxReadyMoveSkips=2 只在其实际满足范围和冷却的机会内计算优先预算，不再强制第二招、不预约远处的Leap。当前招式一旦开始，直到真正 Montage Ended 或明确中断都不重新选招。
+游弋入口为Finisher完整收招后空间打开且无就绪近招、合法招冷却空档，或成熟AttackCommitted且距离超过155+8cm。速度320cm/s，总时长1.4–2.2秒、稳定期0.8秒、目标半径320cm；固定方向续接最多35°短弧，每段投NavMesh、要求完整路径并检查安全半径。走完一段继续下一段而非结束整次游弋；贴近130cm、失视、高差、受控或路径失败立即退出，稳定期后成熟Recovery/Retreat也可结束。纯举盾且仍有合法近招时不保证游弋。
+成功Tap的短反应结束后提高当前合法Pressure招的权重，保留Finisher等候选，不硬排除重招；自然后续与Tap接战上下文均在1.5秒后失效。招牌和普通招的防饥饿预算均只统计当次实际合法的机会；不为兑现预算而预约远招或改变导航目标。精防取消会清理这些偏好，保留原Counter机会。失视时仅调查最后已知位置，超出活动范围或记忆超时回家；执行忙碌时登记遭遇退出意图，待动画/反应释放后再转移导航控制。
+玩家观察只读真实可见动作/速度：长守0.6s；主动径向后撤>60cm/s持续0.2s；攻击Windup/Active与首次Recovery；本Boss连续两次真实Tap。观察成立后再延迟0.18–0.25s，成熟后有效1s、同类生成冷却1.5s。长守偏Finisher×3，收招偏Pressure×3，撤退偏GapCloser×4，连续Tap偏Finisher×2.5；都是合法候选软权重。受击/格挡退步与Falling不算后撤；同次持续事实消费后不重复，未消费过期则重新完整观察。忙态只积累观察，不能抢断；失视清空。
+玩家普通轻击扣血后叠加全身动画反应，不进入 Stagger、不 StopMovement、不取消或替换当前攻击；视觉抖动不推动敌人胶囊。右键弹反、精防 Counter、空中和死亡仍有各自的打断流程。
+
+当前六招动画与物理预设如下；PreferredRange仅供测量/测试，非按招导航目标。Role/FollowUp/额外收招的所有权合同见Boris状态机重构参考.txt；本轮新增表现与观察参数见Boris招式表现与动作响应.txt，手工调节以资源实际值为准：
+
+试探右爪
+  Data Asset：/Game/SamuraiEnemy/Boris/DA_Boris_Probe
+  Montage：/Game/SamuraiEnemy/Boris/Montages/AM_Boris_Probe
+  动作来源：Primary_A；基础伤害 12；选招距离 145–195cm，期望站距 175cm；权重 3；冷却 0s；Play Rate 1.15。
+  前摇跟踪截止：0.42 Montage 秒。
+  命中窗：0.560–0.700；左键精防窗：0.555–0.660；派生右键窗：0.52875–0.68625。
+  蒙太奇长度 0.940s；尾段裁至原始 Primary_A 的 0.56s。
+
+双爪连击
+  Data Asset：/Game/SamuraiEnemy/Boris/DA_Boris_DoubleClaw
+  Montage：/Game/SamuraiEnemy/Boris/Montages/AM_Boris_DoubleClaw
+  动作来源：Primary_A 接 Primary_B；每击基础伤害 10；选招距离 145–185cm，期望站距 165cm；权重 3；冷却 1.6s；Play Rate 1.20。
+  前摇跟踪截止：0.42 Montage 秒。
+  右爪命中窗：0.560–0.700；左键精防窗：0.555–0.660；派生右键窗：0.52875–0.68625。
+  左爪命中窗：约 1.283–1.433；左键精防窗：约 1.27833–1.38333；派生右键窗：约 1.25208–1.40958。
+  蒙太奇长度约 1.663s；尾段裁至原始 Primary_B 的 0.50s。按当前播放倍率，两击命中窗起点相隔约 0.603s。
+  两击独立去重；任一击被右键短窗弹反或原有精准弹反，都会终止整套连击。
+
+蓄势重爪
+  Data Asset：/Game/SamuraiEnemy/Boris/DA_Boris_HeavyClaw
+  Montage：/Game/SamuraiEnemy/Boris/Montages/AM_Boris_HeavyClaw_Full
+  动作来源：Primary_C 右重劈；基础伤害 24；选招距离 125–175cm，期望站距 155cm；权重 0.55；冷却 4.5s；Play Rate 1.10。
+  前摇跟踪截止：0.58 Montage 秒。
+  命中窗：约 0.744–0.894；左键精防窗：约 0.73929–0.84929；派生右键窗：约 0.71179–0.87679。
+  Hit Group：HeavyRight；使用 hand_r 和 FX_Trail_R_02。
+  完整Primary_C源长约0.966667s：0–0.10s以0.14倍蓄势，0.10–0.30s以1倍，0.30–0.52s以0.65倍，0.52s至源片末尾以1倍完成下砸与收身。蒙太奇约1.699417s，保留原命中/精防通知；肉身命中低速0.10s × 0.10，镜头强度1.5。
+
+跃起重砸
+  Data Asset：/Game/SamuraiEnemy/Boris/DA_Boris_LeapSlam
+  Montage：/Game/SamuraiEnemy/Boris/Montages/AM_Boris_LeapSlam_Full
+  动作来源：完整RMB，源长约2.133333s；0–0.08s以0.25倍形成0.32s起跳准备，0.08s至源片末尾以1倍完成跃起、落劈和收身。蒙太奇约2.373333s，不在原0.95s剪断尾部。
+  基础伤害 30；选招距离 125–165cm，期望站距 150cm；权重 0.65；冷却 5s；Play Rate 1；前摇跟踪截止 0.40 Montage 秒。
+  命中窗 0.520–0.680；左键精防窗 0.515–0.640；派生右键窗 0.48375–0.67125。
+  Hit Group：LeapSlamLeft；左掌 18cm 与左爪 10cm 共用一组。
+  真正未防住的扣血触发AM_Player_BorisHeavyHit：玩家Large_Hit无编号0–0.45s、反应0.45s、胶囊退后请求65cm / 0.20s；敌招低速0.11s × 0.10，镜头强度1.8。普通Block、Tap、精防与免伤不触发该强受击。
+
+探身掏爪
+  Data Asset：/Game/SamuraiEnemy/Boris/DA_Boris_LowGrab
+  Montage：/Game/SamuraiEnemy/Boris/Montages/AM_Boris_LowGrab
+  动作来源：E_Forage；原始 0–0.20s 以 2/3 倍播放，0.20–0.95s 以 1 倍播放；蒙太奇总长 1.05s。
+  基础伤害14；选招距离225–265cm，参考250cm；权重1.8；冷却2.2s；Play Rate 1；跟踪截止0.36 Montage秒。
+  命中窗 0.480–0.720；左键精防窗 0.475–0.650；派生右键窗 0.43125–0.69375。
+  Hit Group：LowGrabLeft；左掌 18cm 与左爪 10cm 共用一组。作为前探突进单击，不沿用原技能的持续采集行为。
+  自有 Lunge 序列在 Montage 0.18–0.48s 平滑增加 100cm 朝前根位移，此后保持该新增偏移；不改变总长或以上任何通知。真实扣血请求水平 350cm/s、竖直 620cm/s 的物理击飞，随后真实落地、倒地停留与起身。长按普通 Block 保住生命，按本招 BlockRecoilDistance / Seconds 后退 200cm / 0.35s，墙体会截短；成功 Tap、精防及免伤不击飞玩家。
+
+飞扑重爪
+  Data Asset：/Game/SamuraiEnemy/Boris/DA_Boris_Pounce
+  Montage：/Game/SamuraiEnemy/Boris/Montages/AM_Boris_Pounce
+  完整RMB源动作重新分段：0–0.08s以0.20倍、0.08–0.30s以0.40倍、0.30s至末尾以1倍；蒙太奇约2.783333s。
+  伤害30；起招480–650cm、参考565cm；权重1.2、冷却6s、Play Rate 1、Role=GapCloser；跟踪截止0.36 Montage秒。
+  命中窗0.990–1.150；左键精防窗0.985–1.080；派生Tap窗0.96125–1.10375。PounceLeft掌18cm与爪10cm共用一组。
+  自有根曲线从0.40s开始前冲，0.99s额外400cm，1.10s到450cm并保留偏移；这些是新增设计，不是供应商原片自带的前冲。首命中窗起点原尺度前移约404.567cm，片尾约451.665cm。
+  起招时从最终Montage独立提取首命中窗之前根运动，以(起始距离−130cm)/前移求绝对倍率，限制0.8–1.25；只锁定一次，正常结束/取消恢复进入前倍率，不追着玩家连续改尺度。
+  真正扣血请求水平450cm/s、竖直650cm/s击飞，复用LowGrab三段落地起身；普通Block请求200cm / 0.35s，Tap仍为敌人48cm短退。肉身命中低速0.10s × 0.10，镜头强度1.65。
+
+六招分别承担Pressure（Probe/Double）、Finisher（Heavy/Leap）和GapCloser（LowGrab/Pounce）。各自范围、冷却和动画承诺有效，不执行固定连招表；新增与完整动作均输出项目自有资源，不覆盖供应商源资产。
+
+以上命中、精防、跟踪截止与长度都是最终Montage时间，只有明确标注原始Sequence才是Paragon源时间；总长度另除Move.PlayRate才是实际播放时长。本轮Heavy/Leap恢复完整尾部而保留原有命中/精防时间，Pounce另有独立通知。掌18cm与爪10cm共享一击Hit Group，不各扣一次血。六招均补有独立表现Trail通知，不改变真实碰撞与弹反轨。
+
+总配置初始生命值 300；远距追击 500cm/s、接近 420cm/s、游弋 320cm/s；分档距离 650 / 180 / 200cm；当前普通接近使用 EngagementDistance=155cm，PreferredRange 仅供测量/测试参考；最大出招高度差 100cm；视距 1400cm、丢失视距 1800cm；活动半径 2400cm；视线记忆 2.5s；远距警觉 0.25s，合法攻击机会可立即响应；额外招间隔 0；被原有精准弹反硬直 1.5s；落地恢复 0.8s。全部可在 DA_BorisEnemy 中调整。ObserveSeconds 为旧资产兼容字段；OrbitDistance / StrafeSpeed 已用于本轮明确的游弋状态。
+
+实际根运动：每招将现有分段蒙太奇展开为项目自有的单条序列，保留原蒙太奇时间轴、招式播放倍率与全部通知。自有序列以固定 120Hz 整数帧采样，再用序列长度 / 原蒙太奇长度作为单段速度补偿；不能把序列采样时间直接当成原蒙太奇时间，首个命中位置的测量也按该段倍率换算。基础版本以原动画 pelvis 的水平轨迹相对 Idle 中立姿态生成 root XY，同时反向补偿所有 root 直接子骨，维持原身体与拳爪的世界运动；前 0.08s 平滑从中立姿态进入原动作。LowGrab在不可变基线上另加100cm设计曲线、Pounce另加450cm设计曲线，输出独立自有序列；这部分是明确新增的动作设计，不是原片自带位移，也不在运行时传送角色。root Z 保持 0，原竖直动作留在姿态内。新序列位于 /Game/SamuraiEnemy/Boris/RootMotion，供应商原动画不改写。动画根运动与普攻受击的 2.5cm 视觉抖动分别处理，后者不额外推动胶囊。
+选招范围根据这种实际位移和有效命中时段的拳爪触达审计设定，不将动画结尾的总位移再次加到原有拳爪范围。Move 的 RootMotionMinForward / MaxForward / EndForward / ForwardAtFirstHit 保存轨迹测量供诊断，最终出招仍受 MinRange / MaxRange 控制；更改动画轨迹后应重新测量与验证实际接触。
+
+历史测量：2026-11-13 21:25:11首次五招根运动迁移（单位cm）。该表不是当前六招全量数据；当前Heavy/Leap完整尾部、LowGrab设计前冲及Pounce以本节现行说明和boris-presentation-assets.json为准：
+  招式         允许起招距离  期望站距  根前移最小值  根前移最大值  片尾根前移  首命中窗起点根前移
+  试探右爪     145–195       175       -1.93         37.12         23.81       29.63
+  双爪连击     145–185       165       -1.93         37.12         11.33       29.63
+  蓄势重爪     125–175       155        0.00         18.06         17.93       16.92
+  跃起重砸     125–165       150      -30.28         30.86          5.90       16.74
+  探身掏爪     125–165       150       -4.23          8.39         -0.16       -0.34
+“首命中窗起点”对应首条 Enemy Hit Window 的开始时刻，不是保证发生接触的帧。表中是无障碍动画轨迹测量；实际胶囊位移由碰撞、跟踪方向和中断决定，遇墙不应继续达到表中数值。历史LowGrab片尾净位移接近零，加入设计突进后片尾约99.84cm；当前LeapSlam已恢复完整源尾部，旧片尾测量不能替代新报告。只读测量字段由原生 MeasureMoveRootMotion 从最终蒙太奇提取，设计者调选招距离仍使用 MinRange / MaxRange / PreferredRange。
+2026-11-13 22:19:10 的 boris-lowgrab-assets.json 已确认迁移完成：LowGrab 根前移最小 -2.215cm、最大 108.393cm、片尾 99.839cm、首命中窗起点 99.625cm，长度仍为 1.05s；新增曲线的片尾增量为 100cm。起招距离 225–265cm、期望 250cm。资源备份位于 Saved/CodexEnemy/LowGrabBackups/20261113-141908-878307；这些是资源提取测量，不替代墙体与真实接触验证。
+
+三、逐招精准弹反窗口
+
+编辑位置是“敌人这一招使用的 Montage”，不是玩家共用精防配置。
+
+在蒙太奇 Notify 轨道中使用：
+- Enemy Hit Window：真实拳部碰撞生效区间。
+- Enemy Precision Parry Window：该招允许精准弹反的区间。
+
+Enemy Hit Window 可调字段：
+- Hit Group：同一动作中，同组对同一目标最多结算一次。二连等多次打击应使用不同组名。
+- Socket Name / Socket Offset：实际参与扫描的骨骼或插槽及局部偏移。
+- Radius：拳部碰撞半径；应围绕实际拳部体积调节。
+- Damage Multiplier：该段相对招式基础伤害的倍率。
+
+Enemy Precision Parry Window 的起止帧定义左键精防基准区间。右键 Tap 在运行时以同一中心扩宽为该区间的 1.5 倍；两种接触判定读取各自的窗口，不再共用同一布尔结果。可以为同一蒙太奇放置多个基准区间，分别对应连招各击。缺少通知时两种弹反都不能成功；派生右窗越出蒙太奇边界时会明确拒绝起招，不能静默裁剪破坏 1.5 倍关系。
+
+右键短窗弹反与原有精防分别处理：
+- 新按下右键并成功进入 Block，等格挡真正进入 Active 后，开启从左键精防动态派生的短窗。当前左键 Parry 蒙太奇 Active→Recovery 按播放倍率换算为 0.20s，右键为 0.30s，严格保持 1.5 倍。仍需处于格挡、右键未释放、来敌位于玩家正面总角度 120° 内，且真实拳爪接触落在本招派生右键窗口中。
+- 成功后保护玩家生命、立即取消敌方整招与剩余命中，敌人进入 0.30s 短硬直，并播放专门的 AM_Boris_TapRecoil（Stun_Start 的 0–0.36s，以 1.2 倍播放为 0.30s，混入 0.04s / 混出 0.08s）。请求沿远离玩家的方向在 0.14s 内后退 48cm；CharacterMovement 扫掠实际胶囊，墙体会截短距离，不使用传送或击飞。成功本身不扣敌人生命、不进入精防停顿、不发动 Counter。
+- 每次新动作最多成功一次。持续按住右键或重复的 Started 请求不会刷新窗口，超时后仍可普通格挡；松开立即使窗口失效。默认起手后 0.16s 为最短动作保护：期间松开保留短暂格挡姿态，但实际防御与 Tap 资格立即失效；期间重按复用同一 ActionSerial，不重播起手、不延长原截止，也不重开 Tap，只恢复普通格挡资格。超过保护期再松开重按，才启动新的 Block 动作并在 Active 开窗。
+- 继续按住右键时按左键，仍进入原有精防动作；精防有效阶段与本招通知窗口同时允许，并真实接触时，才衔接原有 Counter 挑空下劈。该流程优先处理，和右键短窗计数独立。
+
+玩家窗口时长来自 Parry 动作的真实蒙太奇阶段通知及 Animation Play Rate；旧独立 Tap Parry Window Seconds 字段已移除，避免两处数值漂移。正面角度仍位于 /Game/SamuraiCombat/DA_SamuraiCombatConfig 的 Tap Parry Cone Degrees。敌人后退距离、时长和硬直位于 DA_BorisEnemy 的 Tap Parry Knockback Distance、Tap Parry Knockback Duration、Tap Parry Recovery Seconds。
+
+普通 Block 的玩家退步由 DA_SamuraiCombatConfig 的 Block Recoil Distance / Duration 调整，默认 25cm / 0.12s；招式可用 BlockRecoilDistance / BlockRecoilSeconds 覆盖，LowGrab 为 200cm / 0.35s，距离为 0 时回退共用默认值。均使用 CharacterMovement 扫掠胶囊而非移动网格。连续接触在同一次退步中不叠加或续时；转入 Tap、Parry、Dodge 等动作、离地、死亡或失去控制时清理。Guard Minimum Action Seconds 控制 0.16s 最短动作保护。IsGuarding 供动画表示姿态，实际能否挡伤害应查询 IsGuardDefenseActive；不能用残留姿态判定免伤。
+
+敌方窗口本身不产生伤害、不凭空触发防御或 Counter；两种弹反都必须拿到攻击组件当前动作、当前目标的真实接触凭据。缺少或移开通知区间时，普通格挡仍可生效。
+
+通知中的时间是蒙太奇时间。改变招式播放倍率会改变这些帧占用的真实时间；若希望加快动作后仍保持原来的实际弹反难度，需要重新审视窗口长度。编辑后二次启动该招即可读取新的区间。当前实现从时间轴读取通知区间，在实际骨骼姿态更新后执行扫描；短区间跨过一整帧时仍裁剪并检查该段，不依赖仅打开一帧的布尔变量。
+
+四、扩展招式
+
+1. 在项目自有敌人资源目录创建或复制 Montage，分配正确 Skeleton 和 FullBody 槽。
+2. 先看动作本身，确定预备、接触、收招区间，再布置 Enemy Hit Window。
+3. 在需要允许精防的接触时段放置 Enemy Precision Parry Window，并按帧拖拽起止。
+4. 创建 SamuraiEnemyMove 类型的 Data Asset，填写 Montage、Damage、Play Rate、选择范围、Weight、Cooldown 和 Tracking End Time。
+5. 将招式加入敌人可选招式集合，实测距离、朝向与拳部接触。选择范围只影响 AI 决策，不替代实际碰撞。
+6. 连续打击使用独立 Hit Group；需要两个窗口共同表示同一击时使用相同组名，避免重复扣血。
+
+Tracking End Time 只控制前摇能否继续朝目标转身，不是伤害窗口。招式进入承诺阶段后应保留方向，让玩家能够通过走位避开。
+
+五、对接与维护约束
+
+- 使用现有 SamuraiCombatAttributeSet 和 SamuraiDamageEffect，伤害反馈以实际生命值变化为准。
+- 不覆盖原有训练靶、玩家 Counter、持刀格挡移动、根运动、4cm 玩家刀身扫描或命中反馈实现。
+- 敌人被挑飞期间由 SamuraiAirborneReactionComponent 管理胶囊扫掠与移动模式；AI 不得同时重新发出移动或攻击。
+- 不在受击硬直开始时把移动模式永久设为 None，否则可能影响空中反应保存并恢复的移动模式。
+- 死亡关闭攻击、感知/导航行为及锁定资格，保留最后生命值供诊断；不自动复活或补满血。
+- 命中去重、精防状态和动作序号保存在各个敌人的运行时组件中，不能放在共享的通知资源对象上。
+- 精准弹反或伤害回调可能同步取消当前招式，碰撞循环在回调后必须重新确认动作仍有效。
+- 右键短窗只绑定一次成功的 Block 动作序号；离开 Block Active、松开、取消和死亡均清理，不能由持有输入或回调重复续期。成功先消费窗口，再通知敌人取消，防止同帧多次接触重复弹反。
+- 小击退由 CharacterMovement 的 Root Motion Source 驱动实际胶囊；普通硬直、死亡、空中受控、关闭 AI 与结束运行时必须清理。不能只移动网格，也不能残留击退速度或永久改变 Walking 模式。
+- Controller独占遭遇与战术转换，角色独占攻击/反应的物理执行；旧角色状态只是兼容投影。自然BlendOut关闭接触但保留执行占用，真实Ended后才记一次Completed并执行逐招额外收招；其后由Assess根据当前条件选择后续。取消记录独立原因且只清理一次，不计自然完成。路径请求绑定自身ID，退出先失效旧ID再停止导航，路径节流不能吞掉首次必要补位。
+- 追击和近战准备时用 Gameplay Focus 指向目标或最后已知位置，其优先级高于导航的 Move Focus，保持感知朝向稳定。攻击、硬直、空中和恢复等忙碌状态清除 Gameplay Focus，由招式自身的跟踪截止与锁向规则控制角色朝向。
+
+六、验证结果与验收重点
+
+当前表现与响应轮次（2026-11-14；仅列已完成报告）
+
+- Development Editor构建与表现资源迁移完成，报告boris-presentation-assets.json；Heavy/Leap保留完整源端点，原游戏性通知不变，供应商源动画/粒子哈希保持一致。
+- Native 30/60/120Hz各1216项、0失败，合计3648项。逐招真实伤害/Block/Tap/精防、击飞落地与清理、完整Recovery/真正Ended、根尺度一次锁定/恢复、前冲中取消和墙体检查全部完成。
+- 根轨迹期望从正式Montage独立提取，在CMC实际根运动转换时按当前网格朝向积分，原5cm误差门槛不变；观察回调原样返回输入，不修改根运动。Pounce允许前摇跟踪带来约0.59°朝向变化，旧固定朝向误差约6.1cm另存诊断，不能错误当成根曲线少走。
+- PounceImpact真实输入PIE：15项、0失败。两次自主起招距离约635/487cm，接触前实际前进508/359cm；长按Block且没有后退输入时退后200.057cm，生命不变。另一次松开防御后扣30，实际升高130.64cm，完成Airborne/Grounded/GettingUp/None及旧三段清理。
+- 连续Tap真实输入PIE：21项、0失败。12次真实Tap覆盖六招，玩家生命100；接触间隔中位数1.05s、P90为1.10s。这是专门按窗口输入的连续弹反用例，不代表整体战斗节奏。
+- BossFSM真实输入PIE：15项、0失败。11次自主起招覆盖六招，9次自然Ended，1次真实LMB收招命中；完整Orbit持续1.450s、实际移动423.73cm、切向407.67cm、4段路径，面向误差最大2.59°。
+独立玩家响应A/B与表现截图仍由各自报告补充，不提前计入通过数。固定步长检查时序一致性，不代表硬件性能；范围仍为单机Development Editor/PIE。
+
+历史状态机重构验收（2026-11-14、本轮六招表现扩展之前）
+
+- Development Editor 构建成功；Boss FSM资产迁移完成，五招受保护字段、蒙太奇、根运动、碰撞和通知数据迁移前后完全一致。
+- Native 30/60/120Hz：各963项、0失败，共2889项，均完整执行。除既有真实接触/防御/击飞/根运动外，新增五招执行阶段、真正MontageEnded、额外收招门禁、独立取消原因和精确一次清理。
+- 连续Tap真实输入PIE：22项、0失败。软Pressure偏好保留所有合法候选后，10次真实Tap覆盖五招：LowGrab 1、Probe 5、DoubleClaw 2、LeapSlam 1、HeavyClaw 1；玩家生命未损失，接触间隔中位数0.86668秒、P90为1.26671秒。
+- LowGrabImpact真实输入PIE：14项、0失败。观察两次自主LowGrab：长按普通格挡、没有后退移动输入时实际退后200.057cm；另一次真实受击使玩家升高约118.86cm，完整经过Airborne、Grounded、GettingUp、None，恢复前检查旧三段蒙太奇退出。
+- NavigationLifecycle真实输入PIE：13项、0失败。玩家实际移动脱离交战，Boris返家后再次通过视野发现移动玩家并恢复正确目标。
+- Turning真实输入PIE：12项、0失败。412个有效移动转向帧，平均71.34°/s，需转向时静止比例0%，最大单帧5.00°；按实际DeltaTime检查，不作为性能指标。
+上述连续玩法检查共2950项、0失败（Native 2889 + Tap 22 + LowGrab 14 + Navigation 13 + Turning 12）。
+
+独立 CaptureBossFSM：17项、0失败，另列，不并入上述连续玩法统计。最终运行有8次真实自主起招、覆盖全部五招，6次自然结束、1次玩家真实LMB惩罚收招、1次完整游弋；成功Tap后先出现28帧真实Windup，再由同一动作序号产生接触。阶段、额外收招、范围与冷却检查通过，攻击锁向后最大额外步进为0。三张图均来自同一AttackSerial=9，已逐一目视确认正常材质、阴影、角色姿势与HUD阶段相符：
+- 前摇：Docs/Screenshots/BorisBossFSM_Windup.png
+- 命中：Docs/Screenshots/BorisBossFSM_Active.png
+- 收招：Docs/Screenshots/BorisBossFSM_Recovery.png
+该历史轮次全部完成检查合计2967项、0失败；首轮BossFSM、旧截图检查和截图阶段失败运行均不重复计数。最终报告为Saved/CodexEnemy/enemy-pie-capture-boss-fsm.json。
+
+新增早淡出夹具的BlendOut与Ended间隔约0.25秒，淡出期间保持执行占用，之后0.35秒额外收招期间仍拒绝新招，到期才接受。60Hz的LowGrab源时钟在片尾受UE的 End−KINDA_SMALL_NUMBER/2 钳位（约5e-5秒回退）；验证只允许蒙太奇最终端点的这种引擎收尾，不放宽命中或阶段区间，报告保留独立诊断。
+项目已排除F1与引擎wireframe调试绑定的冲突，最终三图为正常lit渲染。为避免截图readback使下一帧跨过短收招阶段，验证器仅在全部行为检查于13.845597秒完成之后，于13.862264秒把world最大DeltaTime临时设为1/60秒；截图结束15.862264秒恢复原值0.400000，不保存配置或地图。此限制未用于前述行为与节奏统计。此前仅截图阶段超时的报告和日志保留为Saved/CodexEnemy/boss-fsm-capture-readback-skips-20261114.{json,log}，不作为玩法失败或最终截图通过计数。最终已重新打开L_BorisCombatArena，编辑器响应正常。
+该历史轮次范围为Development Editor、单机及PIE。固定步长用于检查时序一致性，不代表硬件性能；没有Shipping/多人联网或人工混音审听验收结论。
+
+历史记录（2026-11-13及此前；仅说明当时版本，不代表当前FSM通过）
+
+该历史轮次 LowGrab 突进、玩家击飞倒地、逐招 Block 长退与 Leap 可见性：Development Editor 编译及资源迁移完成，最终主玩法检查合计 2729 项、0 失败：
+- Enemy 30/60/120Hz：每档 846 项，合计 2538 项，均完整执行。
+- LeapVisibility 真实输入 PIE：13 项。
+- LowGrabImpact 真实输入 PIE：14 项。
+- 五招持续压迫 Pressure：15 项。
+- 五招连续 Tap：22 项。
+- 实际根运动、跑步与游弋 RootMotionAI：16 项。
+- 既有 Guard 60Hz：111 项。
+修复了阶段切换后旧 Air / Land 暂停实例留存的问题；自然结束与主动取消均在发起任何新输入前确认 Air / Land / GetUp 三段完全停播。上述统计只计最终完成报告，不重复计入中间测试或此前历史检查；独立截图另列。
+LowGrabImpact 使用真实锁定、长按右键及松开输入，观察两次自主 LowGrab：第一次普通格挡实际退后 200.057cm、生命保持 100、没有击飞；下一次早松开右键，真实接触扣 14，玩家物理峰高 118.862cm、水平旅行 54.140cm，完整落地和起身。发起下一次右键前，独立采样确认三段蒙太奇全部退出、Walking 与普通移动资格恢复，再由真实按键恢复防御。期间后续敌招另造成 30 点伤害，最终生命 56；不把总损 44 误记为 LowGrab 单招伤害。报告为 Saved/CodexEnemy/enemy-pie-low-grab-impact.json。
+该历史轮次修后 LowGrabImpact 首次 DX12 运行在 22:37 因 GPU 挂起退出，未生成玩法报告；保留日志 Saved/CodexEnemy/lowgrab-dx12-hang-20261113-223714.log。相同默认配置重跑后 LowGrabImpact 通过 14 项。该进程异常不是玩法断言失败，也不计入已完成报告的检查总数；GPU 根因尚未定位，不能表述为已修复。
+持续压迫复测覆盖五招，真实接触间隔中位数约 1.117s、P90 2.033s；计入实际游弋和 Block200 后的重新接近。连续 Tap 用真实映射右键完成 10 次、覆盖五招，生命保持不变，中位数约 1.017s、P90 1.167s。脚本从通知重合区安排输入，并计入实测两帧输入队列预算；LowGrab 一次记录为 source 0.350s 发起、0.383s 被消费、0.450s 进入 Block Active、0.480s 实际接触，未修改生产弹反窗口来配合测试。RootMotionAI 记录 13 次自主起招、4 次完整游弋和 1 次真实近身中断，Guard 回归 111 项通过。
+独立画面验证单列：CaptureLowGrabAir 与 CaptureLowGrabDown 各通过 12 项，共 24 项，不并入上述 2729 项主玩法检查。空中图取命中约 0.35s 后、更易辨认的后仰翻起姿势，此时胶囊高度约增加 117.959cm；倒地图在一次真实落地后显示玩家仰躺。两图已目视复核动作可辨，图片分别为 Docs/Screenshots/BorisLowGrabAir.png 与 Docs/Screenshots/BorisLowGrabDown.png。截图本身不替代连续的起飞、落地、起身与实例清理验证。
+该历史轮次范围为 Development Editor、单机及 PIE；固定步长检查不代表硬件性能，未执行 Shipping 或多人联网验收。音频沿用已接入的反馈配置，该历史轮次没有新增人工混音审听结论。
+原生三档采用真实攻击与物理胶囊，LowGrab 在 250cm 初始化，Leap 保持独立 160cm 站位。LowGrab 真实扣 14 点生命后观察到完整 Airborne→Grounded→GettingUp→None，各次启动、落地、起身和自然结束恰好一次，三段玩家蒙太奇均实际播放；各阶段普通输入被拒绝，起身后可重新格挡。无遮挡实测如下（30 / 60 / 120Hz）：
+- 起飞峰高：118.640 / 118.862 / 118.862cm。
+- 水平物理位移：54.200 / 54.140 / 55.329cm；首个 Falling 采样水平速度 240.069 / 290.264 / 319.483cm/s，后续受到既有空中制动影响。
+- 普通 Block 实际退距：200.012 / 200.013 / 200.013cm；背墙场景截短至 7.033 / 7.749 / 7.798cm，保持地面且不击飞。
+- LowGrab Tap 实际敌方退距均为 48.034cm；精防对照仍有一次完整 Counter、66 点敌方伤害与各一次挑空、下砸、落地、反弹，玩家没有进入该历史轮次受击击飞。
+真正空挥、实际接触无敌玩家和起飞后主动清理分别通过负例与生命周期检查；清理保留物理速度，最终由 CMC 自然落地。击飞撞墙按墙法线位移与胶囊不穿透检查，允许合法沿墙滑动。精防判据允许原 Counter 自身的 Flying 阶段，最后要求恢复 Walking；没有把“全程地面”误当成 Counter 的要求。击飞水平距离依据实际初速、制动及物理运动验证，未为任意距离阈值调整生产参数。
+五招原始根轨迹、逐招取消和墙体检查一并复测；LowGrab 的 60Hz 实际片尾 XY 约 99.837 / 0.344cm，轨迹对齐最大误差约 0.144cm，实际峰值位移约 108.396cm。报告为 Saved/CodexEnemy/enemy-validation-{30,60,120}.json，均完整执行。
+LeapVisibility 实测首个跃起重砸是第 2 招，3 次自主起手分别在约 3.601 / 11.301 / 19.502s；首次使用开局预约，后两次使用就绪让招预算，起手时让招数为 1 / 2 / 2。玩家真实移动约 1296.6cm、发生 55 次格挡输入边沿，48 组可比合法计划没有意外重抽；跃起动作的脚骨实际抬高约 39.34cm。共 17 次真实接触、10 次普通 Block、7 次 Tap，范围和冷却无违例。报告为 Saved/CodexEnemy/enemy-pie-leap-visibility.json。
+
+更早历史轮次实际根运动、跑步与游弋：Development Editor 构建及资产迁移完成，当轮报告如下：
+- Enemy 30/60/120Hz：每档 664 项，合计 1992 项、0 失败，均完整执行。
+- RootMotionAI 真实输入 PIE：16 项、0 失败。
+- 五招持续压迫 PIE：15 项、0 失败。
+- 五招连续 Tap PIE：21 项、0 失败。
+- 转向 PIE：12 项、0 失败。
+- 脱战回家与重新发现 PIE：13 项、0 失败。
+- 既有 Guard 60Hz 回归：111 项、0 失败。
+- 真实快速右键输入 PIE：13 项、0 失败。
+该历史轮次最终主玩法检查合计 2193 项、0 失败（原生 1992 + RootMotionAI 16 + Pressure 15 + Tap 21 + Turning 12 + 生命周期 13 + Guard 111 + RapidGuard 13）。独立 CaptureRootMotionAI 的 20 项检查另列，不并入主玩法统计。
+三档各招在无遮挡场景中将真实胶囊 XY 与独立提取的蒙太奇轨迹逐帧对照，允许动画/移动消费的一帧先后差后，最大误差不超过 0.420cm；五招自然完成各只计一次，逐招取消后的完成计数为 0，刹停后残余漂移为 0。根运动墙挡场景选用双爪，8cm 前方空隙下最大前移在三档分别为 7.8685 / 7.9068 / 7.9227cm，未穿墙；侧向运动仍按原轨迹处理。
+RootMotionAI 在真实练习场中使用映射的中键、右键及移动输入，观察到 13 次自主起招覆盖五招，其中 6 次在旧 165cm 门外开始，全部满足各自起招范围与冷却。五招都有实际胶囊位移；远距/接近实际达到 500 / 420cm/s，并读取连续骨骼姿态确认脚部跑动，不只检查速度变量。13 次自然完成产生 3 次完整游弋，另一次通过真实 W+Shift 接近到约 117.03cm，提前中断游弋；玩家该次实际移动约 74.73cm。全过程有 17 次真实普通格挡接触，导航、锁定和生命状态保持有效。报告为 Saved/CodexEnemy/enemy-pie-root-motion-ai.json。
+该历史轮次持续压迫复测有 15 次自主起招、18 次真实格挡，五招均出现，最大起招距离 188.68cm，逐招范围及冷却全部合法。接触间隔中位数 1.083s、P90 2.050s，包含实测短游弋及重新接近；不处于游弋的合法近战就绪等待最长约 0.0167s。连续 Tap 完成 10 次真实接触弹反，间隔中位数 1.067s、P90 1.233s。转向复测有 286 个有效转向帧，平均 99.52°/s、静止比例 0，最大帧步进约 5° 符合实际 DeltaTime × 300°/s；263 个招式锁向阶段帧额外偏转为 0。生命周期再次覆盖真实逃离、回家与视野重新发现。
+该历史轮次 RapidGuard 有 47 次真实输入边沿、11 次受保护动作复用、2 次保护已到期后的合法新动作和 46 个已处理松开输入观察点；57 个可比连续姿态帧中最大胸骨帧差 2.282°。故意保持松开时实际扣除 12 点生命，未把可见姿态当成防御资格。最初一轮验证器把排队时刻与实际输入消费时刻混用，误判跨过 0.16s 保护截止后的正常重启动作；夹具已按实际动作阶段时钟和原截止区分复用与新 serial，未为此修改玩法代码，最终 13 项通过。
+独立 CaptureRootMotionAI 默认 DX12 复跑通过 20 项，另一次完整自主交战有 12 次起招、5 次完成游弋及 1 次近身中断。在全部行为检查之后捕捉稳定 Strafe 约 0.15s 的画面，实际移动 17.50cm，瞬时速度 210cm/s（仍处于加速过程）、Jog 混合权重约 0.992；已目视复核两角色清晰、姿态可读，保存为 Docs/Screenshots/BorisRootMotionStrafe.png。截图本身不替代根运动轨迹或连续时序验证。
+该独立截图的首轮 DX12 进程曾因 GPU 挂起退出、未生成玩法报告；相同默认配置重试通过，根因尚未定位。日志保留为 Saved/CodexEnemy/root-motion-capture-dx12-hang-20261113-213715.log。这次进程异常不计入上述最终完成报告的断言统计，也不能表述为 GPU 问题已修复。该历史轮次范围为 Development Editor、单机与 PIE；固定步长验证不代表硬件性能，未执行 Shipping 或多人联网验收。
+
+根运动验证方法：每个正式招式另设远目标、AI 关闭的独立物理场景，记录当前蒙太奇实例的实际源时间，并用 ExtractRootMotionFromTrackRange 独立提取轨迹，转换到 Boris 网格与角色坐标后对照真实胶囊 XY 位移。检查 Walking、轨迹有限性、实际位移、无远距离误命中，以及自然完成计数恰好增加一次。逐招中途取消检查残余蒙太奇关闭根运动、短刹停后不继续位移、完成计数不增加；另从实际动画轨迹选择前移最大的一招验证墙体阻挡。
+启用根运动后的非打断受击检查不再把“速度始终为零”当成正确结果，而比较同一次 HealthChanged 内普攻反馈前后速度严格相等，并持续检查同一实例、AttackSerial、根运动归属和源时间。Tap 的 48cm 测量从真实接触后、下一次 CharacterMovement 执行前的位置开始，排除攻击本身的前移；墙挡对照接触时实际胶囊到墙面的空隙。普通 Block 没有敌方击退的检查为未生成 SamuraiTapParry 根运动源，不禁止敌招自身的合法轨迹。以下明确标注旧轮次的数字均为历史基线。
+
+更早历史轮次全身抖动、防御稳定、实际退步、普通命中顿挫与五招扩展（敌招实际根运动与短游弋加入之前）：Development Editor 构建通过。
+- Enemy 30/60/120Hz：每档 493 项，合计 1479 项、0 失败，均完整执行所有场景。
+- 五招持续压迫 PIE：15 项、0 失败。
+- 五招连续 Tap PIE：21 项、0 失败。
+- 真实快速右键输入 PIE：12 项、0 失败。
+- 既有 Guard 60Hz 回归：111 项、0 失败。
+- 转向 PIE 同配置复测：12 项、0 失败。
+- 脱战回家与重新发现 PIE：13 项、0 失败。
+该历史轮次已完成的主玩法检查合计 1663 项、0 失败（原生 1479 + Guard 111 + Pressure 15 + Tap 21 + RapidGuard 12 + Turning 12 + 生命周期 13）。独立截图检查另为 21 项（强受击 9 + Tap 反应 12），不计入连续玩法统计。一次未产出玩法报告的 GPU 进程异常单独记录在下文，不包含在这份断言总数中。
+
+固定站位的真实刀击三连产生三次全身反应，实际 root / spine / chest 合计峰值在 30/60Hz 为 7.87482°、120Hz 为 7.91003°，root 旋转约 1.575–1.582°、横移约 1.826–1.938cm；同一慢播敌招测试副本保持原蒙太奇实例、AttackSerial 和 Walking，三次命中期间源时间持续前进，反应最终归零。这里的“全身”来自根骨对完整姿态的附加影响，不是播放打断攻击的通用受击蒙太奇。
+
+右键保护用例确认：保护期内释放立即关闭真实防御与 Tap，重按复用同一动作且不续窗；残留可见姿态期间真实拳击仍扣血。普通 Block 观察到实际玩家胶囊退步，背后只有 8cm 空隙时止于 7.8993cm，并验证 Parry 抢占清理。双方普通命中低速均观察到实际蒙太奇倍率下降及恢复，空挥、免伤、格挡、Tap 和 Counter 未误用普通命中低速；取消后换新蒙太奇不继承旧倍率。
+
+新招测试的期望伤害独立来自动画通知：跃起重砸实际扣 30、探身掏爪实际扣 14；60Hz 首接触蒙太奇时刻分别为 0.582915s / 0.519721s。两招在三档都分别通过长按 Block、fresh Tap 和真实 RMB+LMB 精防，精防完成既有 66 点 Counter 与真实挑空、下砸、落地反弹。跃起重砸未防住时实际播放玩家强受击蒙太奇并退后 65.0325cm，背墙空隙 8cm 时三档分别截短至 7.6117 / 7.6586 / 7.8996cm；Block、Tap、精防均未触发强受击。两招 Tap 退距均为 48.0343cm。
+
+三档固定步长运行只在已确认的短低速期间分别补入约 0.781 / 0.927 / 0.837s 真实时间；不修改生产时钟或注入接触，也不作为硬件性能测试。旧 Guard 的 Recovery 取消夹具在最短动作保护结束后才释放，保留原来的恢复阶段取消期限；新增保护期内释放与连按行为由上述独立场景覆盖。
+
+更早历史轮次五招压迫 PIE 实测 15 次自主起招、19 次真实格挡接触，五招均出现，逐招冷却无违规。接触间隔中位数 1.033s、P90 1.250s；近战合法就绪后的最长接续等待 0.050s。玩家每次普通格挡实际退步，19 次累计移动约 475.4cm，Boris 重新补位后接招；最大起招距离 164.59cm。连续 Tap PIE 通过 10 次真实右键弹反并覆盖五招，来招接触间隔中位数 1.233s、P90 1.433s。上述间隔包括动作前后摇与实际退步后的追近，不是人为固定招间隔。
+
+RapidGuard 通过 47 次真实按下/松开边沿，观察到 11 次受保护的同动作复用，30 个已处理松开输入的观察点都没有残留普通防御或 Tap。40 个同一受保护动作、Active 阶段且没有 GuardHit 干扰的姿态连续帧中，最大胸骨帧差 3.42°；正常首次起手的 Idle→Guard 混合单独记录，不误算为快速连按重置。故意保持松开后的真实敌拳造成 10 点伤害，说明动作可见保护没有变成额外免伤。PIE 按 Enhanced Input 实际处理后的帧判断输入结果；ReleaseAction 同调用立即失效由原生用例另行验证。
+
+独立画面验证单列：跃起重砸强受击截图通过 9 项，真实扣除 30 点生命，截帧时推退进行到约 32.50cm；Tap 受击截图通过 12 项，专用敌方蒙太奇已推进约 0.10s，敌人退步进行到约 34.29cm，玩家没有跟着后退且双方生命不变。已复核图像中角色直立、动作可读；这些中途截图不替代原生测试对完整 65cm / 48cm 推退的检查。截图分别保存为 Docs/Screenshots/BorisStrongHit.png 与 Docs/Screenshots/BorisTapParryReaction.png。
+
+转向复测采集 208 个需转向帧，平均 72.39°/s、静止比例 0%，最大单帧 8.99° 按实际 DeltaTime × 300°/s 受限，招式承诺阶段额外偏航为 0。此前一次独立 Turning 的 D3D12 进程出现 DXGI_ERROR_DEVICE_HUNG 并退出，没有生成玩法报告；随后使用相同配置重跑通过。异常日志保留为 Saved/CodexEnemy/enemy-pie-turning-gpu-crash-20261113.log。该次 GPU 挂起的根因尚未定位，不能把复测通过表述为 GPU 问题已经修复。
+
+更早历史轮次生命周期 PIE 再次通过真实按键逃离、清除目标、物理回家与重新进入视野后发现。构建和玩法检查范围为 Development Editor、单机与 PIE；未执行 Shipping 打包、多人联网或人工音频混音审听。
+
+更早历史轮次连续压迫、非打断轻击与宽窄双窗验证（全身抖动、最短格挡动作、玩家退步与普攻顿挫加入之前）：Development Editor 构建通过。
+- Enemy 30/60/120Hz：每档 239 项，合计 717 项，0 失败，均完成全流程。
+- 有声连续压迫 PIE：15 项，0 失败。
+- 有声连续右键弹反 PIE：20 项，0 失败。
+- 真实移动输入的转向 PIE：12 项，0 失败。
+- 脱战回家与重新发现 PIE：13 项，0 失败。
+- 既有玩家 Guard 60Hz 回归：111 项，0 失败。
+该轮合计 888 项、0 失败（原生 717 + Pressure 15 + Tap 20 + Turning 12 + 生命周期 13 + Guard 111），保留为历史基线。
+
+原生新增验证独立读取玩家 Parry 蒙太奇的 Active / Recovery 通知及实际倍率，确认左键 0.20s、右键 0.30s；逐一对照敌招通知，确认左窗与通知一致，右窗同中心、长度为 1.5 倍。真实接触边缘对照只移动临时招式副本的通知，不修改正式资产：30Hz 时拳爪在蒙太奇 0.598813s 接触，处于右窗 [0.578813, 0.818813] 内、左窗 [0.618813, 0.778813] 外。右键成功 1 次且生命不变；左键已经处于 Parry Active 仍拒绝精防，并真实扣除 12 点生命。三档均通过，移走窗口、过早按下、长按不续窗及旧 Counter 对照也保留。
+
+普通轻击分为静态三连与攻击中三连两套实际碰撞用例，每套均确认 3 次伤害和 3 次局部反应，未播放 FullBody Hit，反应结束归零。实际两个骨骼的总偏转峰值在 30/60Hz 为 7.87482°、120Hz 为 7.91003°，明显超过旧 3.2° 设定，并受当前 8° 配置及分骨幅度约束。攻击连续性用独立测试副本把 DoubleClaw 暂设为 0.30 倍，以让三次真实刀击覆盖同一招：三个接触前后保持同一蒙太奇实例与 AttackSerial，源时间继续前进，不进入 Stagger，保持 Walking 和原速度。此夹具仅给玩家临时免伤以隔离敌拳命中的短低速反馈，不伪造刀击；该结果不冒称验证了移动中的连续受击。
+
+连续压迫 PIE 通过实际长按右键，观察到 Far / Approach / Melee 完整接近过程及 330 / 220cm/s 配置，16 次自主起招覆盖双爪 8 次、试探 6 次、重爪 2 次；22 次真实接触全部普通格挡，生命保持 100，没有 Tap 或 Counter。最大起招距离 159.09cm，满足近战准备距离和每招范围；合法近战就绪到再次起招最长 0.03334s，没有冷却违规。接触间隔中位数 0.68334s、P90 0.80004s，包含双爪各击和原有前后摇；格挡音频实际播放且没有误触发肉身命中的短低速。报告为 Saved/CodexEnemy/enemy-pie-pressure.json。
+
+该轮有声 Tap PIE 连续完成 8 次真实右键弹反，玩家生命保持 100；接触间隔中位数 1.11667s、P90 1.38334s。转向 PIE 取得 174 个需转向采样帧，静止比例约 0.57%，最长静止 0.02945s；最大单帧偏航 9.2462° 按实际 DeltaTime 检查，无超速，207 个招式承诺阶段采样帧没有额外转向。上述时序统计描述当时场景行为，不表示硬件帧率表现。
+
+该轮生命周期 PIE 再次通过实际按键脱战、清除目标、物理回家和重新接近发现，导航失败为 0；既有玩家 Guard / 精防 Counter 回归 111 项通过。报告文件名为 Saved/CodexEnemy/enemy-validation-{30,60,120}.json、enemy-pie-pressure.json、enemy-pie-tap-parry.json、enemy-pie-turning.json、enemy-pie-navigation.json，以及 Saved/CodexCombat/guard-validation-60.json，每次复测会更新。未执行发行打包或多人联网验收，也未进行人工音频混音审听。
+
+更早的平滑转向、局部受击与接触反馈验证（连续压迫、非打断轻击和宽窄双窗加入之前）：Development Editor 构建通过。
+- Enemy 30/60/120Hz：每档 180 项，合计 540 项，0 失败。
+- 真实移动输入的平滑转向 PIE：12 项，0 失败。
+- 有声普通战斗与格挡 PIE：24 项，0 失败。
+- 有声连续短窗弹反 PIE：20 项，0 失败。
+- 既有玩家 Guard 60Hz 回归：111 项，0 失败。
+- Camera 自动化回归：6 项，0 失败。
+- 脱战回家与重新发现 PIE：13 项，0 失败。
+该轮主验证共 726 项、0 失败（原生 540 + Guard 111 + Camera 6 + Turning 12 + 普通战斗 24 + Tap 20 + 生命周期 13）。独立有声接触截图另通过 9 项，单列统计，不与连续玩法时序混算；此处作为历史记录，不代替2026-11-14状态机重构验收。
+
+三档原生测试均由三次实际 Light 命中产生三次上半身受击脉冲，没有播放通用 FullBody Hit 蒙太奇，脉冲结束后归零；同时保留既有逐招窗口、Tap、Counter、墙体与生命周期覆盖。转向 PIE 取得 413 个有效转向帧，需转向却静止的比例为 0.2%，平均角速度约 63.38°/s；最大单帧偏航 8.96°，按实际该帧 DeltaTime × 300°/s 检查，而非假设固定“每帧最多 5°”。
+
+有声基础战斗 PIE 观察到 15 次自主选招与 18 次普通格挡，并确认真实扣血、音频组件播放、小型接触 VFX、局部镜头脉冲和短暂动画低速后的倍率恢复。自动验证确认声音播放状态与反馈触发，不把这些统计当作硬件性能结论。
+有声 Tap PIE 连续完成 8 次真实右键短窗弹反，来招接触间隔中位数 1.217s、P90 1.400s；观察到弹反声音实际播放、VFX 与镜头反馈，未错误触发肉身命中的蒙太奇低速。既有 Guard/Counter 与 Camera 回归通过。
+该轮独立 CaptureImpact 直接读取真实受击的 PIE 视口，已查看图像确认暖色接触闪点、细火花及玩家/Boris 清晰可见；截图保存为 Docs/Screenshots/BorisIncomingDamageImpact.png。另一次生命周期 PIE 确认真实按键逃离、物理回家和重新发现，导航失败为 0。声音已验证有效音频设备上的播放状态，未进行人工混音审听；截图也不作为完整动作观感或硬件帧率的证明。
+
+更早的进攻节奏与短窗弹反验证（平滑转向、局部受击和接触反馈加入之前）：Development Editor 构建通过。
+- Enemy 30Hz：109 项，0 失败。
+- Enemy 60Hz：109 项，0 失败。
+- Enemy 120Hz：109 项，0 失败。
+- 既有玩家 Guard 60Hz 回归：111 项，0 失败。
+- 真实右键连续弹反 PIE：14 项，0 失败。
+- 自主战斗与持续格挡 PIE：18 项，0 失败。
+- 脱战回家与重新发现 PIE：13 项，0 失败。
+该轮主验证共 483 项、0 失败（原生敌人 327 + Guard 111 + 连续弹反 14 + 场景 18 + 生命周期 13）；不混入初版截图检查，仅作为历史记录。
+
+原生每档保留此前 58 项，再增加 51 项短窗检查：成功与立即断招、过早长按/重复请求不刷新、Active 内释放、Block Recovery 松开重按、只移开敌方通知的对照，以及背墙时真实胶囊不穿墙。三档无遮挡实际后退均为 48.0343cm，使用“与配置 48cm 偏差不超过 2cm”的断言；预留 20cm 背墙间隙时，30/60Hz 后退 19.7657cm、120Hz 后退 20cm，全程保留 Walking。旧精防 Counter、挑空下劈与原有格挡回归均通过。
+
+该轮连续弹反 PIE 通过实际映射的中键锁定与右键按下/松开，连续成功 8 次短窗弹反；双方计数均为 8，玩家生命保持 100，敌人生命保持 300，没有普通格挡回退、精防停顿或 Counter。AI 自主选招覆盖试探 4 次、双爪 3 次、重爪 1 次；连续接触间隔中位数 1.212s、P90 1.410s，7 个完整的“击退→重新接近→再次接触”周期均有实际胶囊位移，导航失败为 0。该数值描述当时的实机战斗节奏，不表示各招固定间隔或硬件性能；连续时序验证不读取 GPU 截图。报告文件名为 Saved/CodexEnemy/enemy-pie-tap-parry.json，每次复测会更新。
+
+该轮基础战斗 PIE 中 Boris 实际移动约 1052.0cm，14 次自主选招覆盖三招；玩家先受到 10 点真实伤害，再由实际右键输入完成 19 次普通格挡，生命保持 90，短窗弹反计数为 0，证明持续按住不会自动续窗。生命周期 PIE 通过真实按键跑出活动范围、目标清除、实际回家进入 Idle，再重新接近触发视野发现；两轮导航失败均为 0。报告分别为 Saved/CodexEnemy/enemy-pie.json 与 enemy-pie-navigation.json。跨障碍 4 点、约 1106.9cm 的结果仍仅作为路径查询证据，不宣称角色走完该查询路径。
+
+初版基础框架验证（进攻调参和短窗弹反加入之前）：
+- Enemy 30Hz：58 项，0 失败。
+- Enemy 60Hz：58 项，0 失败。
+- Enemy 120Hz：58 项，0 失败。
+- 既有玩家 Guard 60Hz 回归：111 项，0 失败。
+- 独立战斗场景有渲染 PIE：18 项，0 失败。
+- 返回出生点与重新发现的真实输入 PIE：13 项，0 失败。
+- 独立截图验证：7 项，0 失败，单列统计。
+初版主验证合计 316 项、0 失败（敌人原生 174 + Guard 111 + 场景 PIE 18 + 生命周期 PIE 13），独立截图检查另计。该结果保留为基础框架基线，不作为新增短窗弹反的验收结果。敌人战斗测试覆盖实际拳爪接触、逐击去重、播放倍率变化、普通格挡、只移动敌方精防窗口的对照、66 点 Counter、真实落地反弹、墙体阻挡、取消、空中与死亡清理。
+
+原生测试使用固定 160cm 初始站位和游戏动作请求，实际推进骨骼动画、物理扫描和 GAS。它没有通过手动摆动骨骼、伪造命中或在攻击中途搬动目标来制造成功结果；它也不单独证明鼠标映射、完整自主 AI 场景或画面效果。
+
+初版有渲染 PIE 使用实际映射输入：Boris 自主移动约 1111.4cm，0 次导航失败；6 次自主选招覆盖三种招式。玩家先真实受到 10 点伤害，随后右键输入触发 7 次格挡并保持 90 点生命，中键输入成功锁定 Boris。另有跨西侧障碍物的完整导航路径查询，得到 4 个路径点、约 1106.9cm 路径长度；此项证明路径查询可绕障，不等同于角色已实际走完该段。
+
+独立生命周期测试通过实际 S+Shift 输入跑出活动范围，确认敌人清除目标、物理返回出生区域并进入 Idle，且没有残留攻击；之后玩家通过 D/W+Shift 移动重新接近，敌人视锥重新发现玩家并进入 Alert。该轮同样为 0 次导航失败，没有重置生命值，也未读取截图。
+
+独立截图轮次通过 7 项检查，直接读取真实 PIE 视口，记录敌人自主选招后的起手画面；玩家和 Boris 的头脚均在视野内。已查看输出图确认骨骼、材质和中文名称显示正常。项目截图保存为 Docs/Screenshots/BorisEnemyFramework.png。截图轮次与连续玩法时序测试分开执行。
+
+上述结果针对 Development Editor、单机运行与 PIE；未完成 Shipping 发行打包和多人联网验收。30/60/120Hz 是固定步长行为一致性验证，不作为硬件性能结论。
+
+以下为进一步调节时的验收重点，不表示每一条都已有独立自动测试：
+
+- 实际Boris模型、材质、移动和六招动画可见，Heavy/Leap具有完整收身，Pounce有可读腾空与真实胶囊前冲。
+- 感知后追击，导航绕障，失去目标或超出活动范围后回到出生区域。
+- 攻击前摇可辨认，命中时不会持续跟踪玩家转身，收招留出反击机会。
+- 每个命中组对同一目标只结算一次；墙后、范围外、取消后和死亡后不产生伤害。
+- 调整某一招的精防区间，只影响该招；区间外不触发精准防御与 Counter。
+- 右键短窗成功立即断招，真实胶囊退步与受击动作同时发生；长按超时仅格挡，松开失效，超过最短动作保护后再次起手才重开 Tap；移开敌方窗口不能弹反，墙边后退不能穿墙。短窗成功不改变精防、Counter、击飞计数或敌人生命。
+- 两只敌人使用同一套资产时，窗口与命中记录互不干扰。
+- 精防后可衔接原有挑飞、下砸和反弹；敌人空中不出招，落地能够继续导航。
+- 至少覆盖 30、60、120Hz 的窗口边界，并保留现有玩家 Guard/Counter 回归。
+
+七、源码和资源维护入口
+
+以下路径相对项目根目录 D:\UNREAL PROJECT\bigbighdemo：
+
+Source/bigbighdemo/Samurai/Enemy/SamuraiEnemyCharacter.*
+  敌人角色、状态、受击/死亡、空中反应交接。
+Source/bigbighdemo/Samurai/Enemy/SamuraiEnemyAIController.*
+  AI Perception、寻路、活动范围、距离分档、连续近战压迫与加权选招。
+Source/bigbighdemo/Samurai/Enemy/SamuraiEnemyConfig.h
+  敌人总配置和招式集合。
+Source/bigbighdemo/Samurai/Enemy/SamuraiEnemyMove.h
+  单招数值和蒙太奇引用。
+Source/bigbighdemo/Samurai/Enemy/SamuraiEnemyAttackComponent.*
+  蒙太奇实例、窗口读取、掌/爪扫描、动作序号、命中去重、精准弹反接触凭据。
+Source/bigbighdemo/Samurai/Enemy/SamuraiEnemyAttackNotifyState.*
+  可编辑的 Enemy Hit Window 与 Enemy Precision Parry Window 类型。
+Source/bigbighdemo/Samurai/Enemy/SamuraiEnemyAnimInstance.*
+  原生移动混合与 FullBody 槽。
+Source/bigbighdemo/Samurai/Enemy/SamuraiEnemyAssetLibrary.*
+  编辑器蒙太奇写入、导航辅助及测试专用 PIE 视口读取。
+Source/bigbighdemo/Samurai/Combat/SamuraiCombatComponent.cpp
+  玩家防御接收端、右键短窗生命周期与正面判断、原有精防优先级；训练靶兼容流程保留。
+Scripts/SamuraiEnemy/author_boris_enemy.py
+  首次创建项目自有蒙太奇、配置和蓝图；必须显式传入 -SamuraiApplyEnemyAssets 才写入。
+Scripts/SamuraiEnemy/tune_boris_aggression.py
+  上一轮高频进攻预设迁移，默认只读审计；同时带 -SamuraiApplyBorisAggression 和 -SamuraiApplyEnemyAssets 才写入。只迁移可识别的原始数值与尾段，保留自定义参数及通知，并先备份原始资产至 Saved/CodexEnemy/AggressionBackups。
+Scripts/SamuraiEnemy/tune_boris_pressure.py
+  距离分档与连续压迫预设，默认只读审计；-SamuraiApplyBorisPressure 才迁移已知旧值并备份至 PressureBackups。将 Probe 冷却与额外间隔设为 0、局部轻击设为 8° / 0.24s，保留自定义值，不修改正式动画通知。
+Scripts/SamuraiEnemy/author_boris_move_expansion.py
+  新增 LeapSlam / LowGrab、Tap 退步与玩家强受击蒙太奇。默认只读；同时带 -SamuraiApplyBorisMoveExpansion 和 -SamuraiApplyEnemyAssets 才写入。先备份配置至 Saved/CodexEnemy/MoveExpansionBackups，保留既有资产，原三招顺序不变，仅追加去重；Tap 动画只填空，已知旧硬直 0.22s 迁移为 0.30s。报告为 boris-move-expansion.json。
+Scripts/SamuraiEnemy/audit_boris.py
+  Paragon 骨架、动画和姿态只读审计。
+Scripts/SamuraiEnemy/audit_boris_root_motion.py
+  只读提取供应商 root 与 pelvis 轨迹、拳爪触达及可用来源。原片 root 不动不代表身体没有水平运动；基础根运动来自原片实际 pelvis XY，LowGrab 后续新增的 100cm 属单独设计曲线。
+Scripts/SamuraiEnemy/author_boris_root_motion.py
+  默认只读；同时带 -SamuraiApplyBorisRootMotion 和 -SamuraiApplyEnemyAssets 才写入。备份所有将改写的自有 Montage、Move 和总配置至 Saved/CodexEnemy/RootMotionBackups，逐招生成 RootMotion 子目录序列并验证原蒙太奇长度与通知保持一致。一次性写入逐招范围、PreferredRange、轨迹测量和 500 / 420 / 320cm/s 移动预设，迁移标记避免再次覆盖后续手工调节。报告为 Saved/CodexEnemy/boris-root-motion-assets.json。
+Scripts/SamuraiEnemy/tune_boris_lowgrab.py
+  默认只读；同时带 -SamuraiApplyBorisLowGrab 和 -SamuraiApplyEnemyAssets 才迁移。先备份自有资源至 Saved/CodexEnemy/LowGrabBackups；保留不可变 LungeBaseline，从该基线生成独立 AS_Boris_LowGrab_Lunge_RM，防止重跑把 100cm 重复相加。创建玩家 Air / Land / GetUp 蒙太奇，配置 LowGrab 击飞与 Block200、Leap 标志招式预算；报告 Saved/CodexEnemy/boris-lowgrab-assets.json。
+Scripts/SamuraiEnemy/tune_boris_boss_fsm.py
+  默认只读；同时带 -SamuraiApplyBorisBossFSM 和 -SamuraiApplyEnemyAssets 才迁移新增Role、FollowUp、额外收招和战术配置。先备份至Saved/CodexEnemy/BossFSMBackups，迁移标记保留后续手调；逐招比较受保护的伤害、冷却、范围、根运动、碰撞和通知，要求前后完全一致。报告boris-boss-fsm-assets.json。
+Scripts/SamuraiEnemy/tune_boris_presentation.py
+  显式表现迁移恢复Heavy/Leap完整源尾部，新增Pounce与一次锁定根尺度、逐招反馈和Trail，应用长Orbit参数；先备份自有资源，保留供应商资产。备份回退说明见Boris招式表现与动作响应.txt；不要重新应用旧短Orbit迁移覆盖当前参数。
+Scripts/SamuraiEnemy/RunBorisResponseValidation.ps1
+  -Case Guard|Attack|Retreat|Orbit，或All分别启动独立PIE；真实输入验证观察延迟、行为差异、承诺期不抢断和长Orbit实际路径。脚本不注入敌人招式/位置/生命；各进程超时4分钟。Guard不要求必然Orbit，独立Orbit通过真实后撤打开重招后的空间。
+Scripts/SamuraiEnemy/RunBorisPresentationCapture.ps1
+  -Case Pounce|Heavy|Leap，或All分次捕捉自主飞扑/玩家击飞、下砸/落劈有效段与完整收身。仅视觉轮临时限制world最大帧时长，结束自动恢复，截图不混入连续节奏检查。
+Scripts/SamuraiEnemy/author_enemy_arena.py
+  首次创建独立战斗测试地图；必须显式传入 -SamuraiCreateEnemyArena，重跑保留已有地图。
+Scripts/SamuraiEnemy/RunEnemyValidation.ps1
+  固定 30/60/120Hz 原生战斗集成测试：固定初始站位、实际动画/扫掠/GAS，包括移走精防窗口的对照、右键短窗生命周期与真实小击退、左右窗口比例与真实边缘接触、全身三连和同一敌招内的非打断三连。动作输入时机随招式播放倍率换算。
+  默认带 -SamuraiEnemyPaceHitPause：只在实际命中已触发短低速的帧补足固定帧对应的真实时间，每次等待不超过 1/30s，使真实时间截止能自然到期。它只控制验证器运行节奏，不更改生产组件时钟、动画位置或接触；JSON 单独记录补时帧数与时长。
+  自动读取总配置中的新增招式，逐招验证真实伤害、长按 Block、短窗 Tap 和原有精防 Counter；有强受击的招式另测玩家背墙。接触次数与伤害期望独立读取动画通知的唯一 Hit Group 和 Damage Multiplier，不从实测命中结果反推预期值。
+  另逐招隔离验证实际根运动轨迹、自然完成唯一计数与中途取消；墙体测试独立选出动画中前移最大的一招。根运动只读期望从正式 Montage 提取，不靠 Move 中缓存的测量字段自证。
+  新增真实执行阶段、提前淡出副本的BlendOut/Ended分离、额外收招拒绝起招，以及中断/两种真实弹反的结束原因与精确一次清理。最终片尾的UE微量时间钳位单独记录，不放宽实际命中/阶段边界。
+Scripts/SamuraiEnemy/RunEnemyPIEValidation.ps1
+  有渲染的独立地图测试，通过实际映射输入锁定/格挡，观察敌人自主发现、导航、选招和真实伤害。
+  -BossFSM 是当前自主行为入口：检查遭遇/战术/执行阶段、当前合法距离选招、完整收招、真实按键惩罚、方向承诺、空间触发游弋及Tap后重新接战；报告enemy-pie-boss-fsm.json。
+  -CaptureBossFSM 独立运行行为检查后取正常渲染画面；报告enemy-pie-capture-boss-fsm.json，与其他模式分开运行。
+  -NavigationLifecycle 检查实际移动输入下的脱战返回和重新发现。
+  -TapParry 使用真实右键映射检查连续短窗弹反，并记录连续来招间隔。
+  已退役：-Pressure、-RootMotionAI、-CaptureRootMotionAI、-LeapVisibility。这些开关对应旧的立即续招、固定burst游弋和强制招牌招断言，runner会明确拒绝；旧报告仅作历史，当前使用-BossFSM/-CaptureBossFSM。
+  -Turning 使用真实 D/W 移动输入，逐帧记录实际偏航与 DeltaTime，检查连续转向和角速度上限。
+  -RapidGuard 使用实际右键快速按下/松开，检查短动作保护中的动作复用、即时解除防御及无虚假 Tap。
+  -LowGrabImpact 使用真实长按右键验证自主 LowGrab 的 200cm Block 退步，再在后续该招起手时真实松开，验证击飞、落地、起身及新输入前全部蒙太奇清理，最后重新按右键恢复防御；报告 enemy-pie-low-grab-impact.json。
+  -PounceImpact沿用真实输入验证远距自主Pounce：前冲、长按Block200、松开后击飞落地起身与清理，并检查根尺度在同一承诺内稳定。
+  -CaptureLowGrabAir 与 -CaptureLowGrabDown 分别独立捕捉真实 LowGrab 命中后的空中与倒地姿态，报告 enemy-pie-capture-low-grab-air.json / enemy-pie-capture-low-grab-down.json；两个模式分开执行，不与连续玩法统计混算。
+  -CaptureStrongHit 独立捕捉真实跃起重砸扣血后的玩家强受击与胶囊退步。
+  -CaptureTapReaction 独立捕捉真实 Tap 成功后的 Boris 退步与专用受击蒙太奇。
+  -EnableAudio 启用有效音频设备并检查反馈音频组件实际播放；可与普通战斗、-TapParry、-CaptureImpact、-CaptureStrongHit 或 -CaptureTapReaction 组合。
+  -CaptureImpact -EnableAudio 独立捕捉真实肉身接触时的反馈画面；截图与连续战斗/节奏测试分开，避免 GPU 读取影响时序统计。
+  -Capture 是独立截图轮次，直接读取 PIE 视口，避免读取截图影响后续连续时序测试。
+
+报告目录：Saved/CodexEnemy。固定步长测试证明时序行为的一致性，不是硬件性能测试。
+
+初版资源生成器只创建缺少的资产，保留已存在资产中的手工调节；显式迁移命令会按对应说明备份并更新指定资源，完成标记保护后续手工调节。首次创建得到基础预设后，依次应用高频进攻、连续压迫、招式扩展、实际根运动、LowGrab突进击飞、Boss FSM及六招表现迁移，才得到本文当前资源集。早期迁移只用于补全既有资源，不恢复已退役的旧AI。修改生成脚本中的默认数字不会自动覆盖已经创建的Data Asset或Montage；后续调参应直接编辑对应资产。Paragon原始动画和网格不作为敌人参数编辑入口。
+
+八、当前转向、全身受击与接触反馈
+
+转向更新：高层Think每0.05s决策，导航刷新间隔0.25s；AIController每帧以TurnSpeed×DeltaTime限制偏航，当前300°/s。警戒、评估、接近、补位与游弋通过兼容的Alert/Pressure/Chase/Strafe投影朝可见目标转身；失视只朝最后已知位置，返场朝当前路径下一段。感知方向跟随实际身体朝向，不在决策帧瞬间跳到目标。攻击、硬直、空中及恢复仍由角色执行拥有，攻击超过TrackingEndTime后锁向。
+
+普通受击：只有玩家 Light1/Light2/Light3 通过真实伤害效果扣到敌人生命，才触发全身反应。DA_BorisEnemy 的 Light Hit Reaction Degrees 默认 8°，Light Hit Reaction Seconds 默认 0.24s，运行时幅度上限 12°；脉冲迅速受力、轻微回摆、平滑归零。连续受击从当前偏转平滑开始，限制总幅度。普通轻击全程不停止移动、不进入 Stagger、不取消当前攻击或重置 AI。Tap、精防、空中、死亡等专门反应继续拥有各自控制权。
+动画图在 FullBody 槽之后，按 root 20%、spine_02 28%、spine_03 52% 分配旋转，root 另外叠加默认 2.5cm 以内的横向位移，使完整骨骼姿态一起抖动；不移动碰撞胶囊或提取这份位移为根运动。bFullBodyLightHitReaction 关闭时回到两个脊柱骨 35% / 65% 的局部反应，LightHitBodyTranslation 调整全身横移。游戏线程先换算角色与 Boris 网格的坐标基准，动画工作线程只消费数值快照。实现位于 SamuraiEnemyCharacter.* 和 SamuraiEnemyAnimInstance.*。
+
+玩家普通攻击的短低速由默认子组件 AttackHitPause 处理，仅 Light1 / Light2 / Light3 的真实生命下降确认触发，持续分别为 0.045 / 0.055 / 0.070s，当前蒙太奇倍率乘 0.15；同一 ActionSerial / HitGroup 多目标命中只触发一次。到期恢复同一实例原倍率，取消、换动作、死亡和失去控制时清理；空挥、免伤和 Counter 不进入该组件。参数位于 USamuraiAttackHitPauseComponent；诊断为 HitPauseCount、HitPauseRestoreCount、bHitPauseActive、LastOriginalPlayRate、LastAppliedPlayRate、LastHitPauseSeconds 和 MontageInstanceId。
+
+敌人拳爪真实扫到玩家后，SamuraiEnemyAttackComponent 在提交 GAS 前快照格挡、Tap 与精防计数，再根据提交后的计数增量及实际生命变化选择反馈：
+- 肉身命中：确认生命下降后，暖色小火花与局部闪点、较厚的短撞击音，以及轻镜头方向脉冲。轻招将攻击者当前蒙太奇降至原速的 0.12 倍，持续 0.055s；基础伤害达到 20 的重招默认持续 0.080s，并稍加强镜头、音量和闪点尺寸。逐招 ImpactHitPauseSeconds / Multiplier 可覆盖默认值。
+- 当前逐招覆盖（时长秒 / 原倍率乘数 / 镜头强度）：Probe .045/.18/.85，Double .055/.14/1，Heavy .10/.10/1.5，Leap .11/.10/1.8，Pounce .10/.10/1.65；LowGrab使用组件轻击默认.055/.12/1。
+- 普通格挡：较弱的暖色火花、较轻的金属短音与弱镜头脉冲；不降低敌人动画速度，不延长格挡或 Tap 窗口。
+- 右键短窗弹反：冷白火花、较清脆的短音和弱镜头脉冲；敌招已被弹反取消，不对已停止蒙太奇再做停顿。
+- 原有精防/Counter：继续使用原有专属表现，跳过 IncomingHitFeedback 通道，避免特写、顿挫和镜头叠加。
+
+需要强调的强招可在招式 Data Asset 配置 ImpactReactionMontage、ImpactReactionSeconds、ImpactKnockbackDistance / Seconds 和 ImpactCameraStrength。只有真实、未被防住且未致死的扣血才播放玩家骨架的 FullBody 受击动作、短暂接管普通动作输入并沿远离来敌方向推动胶囊；反应结束后立即释放输入。配置蒙太奇必须与玩家骨架匹配且没有动画根运动，推退统一交给 CharacterMovement，墙体会截短；普通 Block、Tap 与既有 Counter 不触发这套强受击流程。
+
+入口与参数：
+- 玩家默认子组件 IncomingHitFeedback，类型 USamuraiIncomingHitFeedbackComponent。bEnabled 可关闭本组反馈；LightHitStopSeconds / HeavyHitStopSeconds / HitStopPlayRateMultiplier 控制仅敌招动画的短暂低速。
+- HeavyDamageThreshold = 20；DamageVolume = 0.32、BlockVolume = 0.22、TapVolume = 0.42；CameraStrength = 1。声音与材质可通过该组件的软资源引用替换。
+- 玩家 SamuraiCamera 的 IncomingHitTranslation = 1.1cm、IncomingHitRotation = 0.38°、IncomingHitDuration = 0.14s。结果按轻击 1、重击 1.25、Tap 0.6、Block 0.3 缩放，有最终幅度上限；新接触替换当前脉冲，不无限叠加。
+- 复用项目原创 SW_CounterGroundImpact / SW_CounterMetalImpact 与 M_CounterRibbon / M_CounterSoftPulse。通过音量和音调区分拳击、格挡与弹反；不引入新的外部声音授权。
+
+生命周期与维护：
+- 不更改全局 Time Dilation、Actor CustomTimeDilation、伤害值或拳部扫描范围。普通攻击短低速只调整蒙太奇实例，不延长玩家防御计时；配置了强受击动作的真实伤害另外短暂拥有输入，并在结束、取消、死亡或失去控制时清理。
+- 低速使用真实时间截止，并保存原始播放倍率、AnimInstance、Montage 实例 ID 与攻击序号。到期只恢复仍属于该实例、且倍率仍由本组件控制的值；不会 Resume 已暂停/停止的蒙太奇，也不会把新招恢复成旧招倍率。
+- 反馈组件在 PostUpdateWork 恢复低速，独立于蒙太奇能否继续前进；取消、死亡、失去控制、停用组件和 EndPlay 清理。进入精防/Counter 表现也清理本组反馈，不接管它们的时钟。
+- 攻击者、动作序号与 Hit Group 再次去重，每组真实接触最多一份反馈；特效最多保留四个短脉冲，正常到期移除。空挥、无敌、墙体阻挡、已经取消的招式不制造命中反馈。
+- 本地镜头仅给当前本地控制器实际观看的玩家；不修改 ControlRotation。微小位移在最终相机碰撞扫掠前合入，保持墙体限制。
+- 固定世界步长测试若运行快于实际时间，必须让真实时间截止自然完成，再检查恢复；不能为测试改成全局慢动作或伪造确认接触。
+
+诊断入口：IncomingHitFeedback 的 ConfirmedContactCount、DamageFeedbackCount、BlockFeedbackCount、TapFeedbackCount、HitStopCount、HitStopRestoreCount、bHitStopActive、ActiveVisualCount、bAudioPlaying 与 LastContactPoint；强受击另有 IsStrongHitReacting、StrongHitReactionCount、LastStrongHitKnockbackDistance。ClearFeedback() 清理运行中的效果并安全恢复倍率，不清累计计数，便于用前后差值验证。SamuraiCamera 另有 IncomingHitFeedbackCount、IncomingHitOffset 和 IncomingHitRenderRotation。
+F1 同时显示敌人 DistanceBand / 当前距离、左右两种敌方弹反窗口，以及玩家动态派生的精防 / Tap 时长（默认 0.20 / 0.30s）。GetParryWindowBounds 可查询每条蒙太奇运行时窗口；GetPrecisionParryWindowSeconds / GetTapParryWindowSeconds 查询玩家有效时长。
+
+第一手参考与本项目取舍：
+1. Epic — Camera Shakes
+   https://dev.epicgames.com/documentation/en-us/unreal-engine/camera-shakes-in-unreal-engine
+   参考位置/旋转幅度、持续时间、淡入淡出与 Single Instance 的分离控制。本项目使用已有统一相机求解器中的小幅确定性方向脉冲，保持最终碰撞顺序。
+2. Epic — Montage Set Play Rate
+   https://dev.epicgames.com/documentation/unreal-engine/BlueprintAPI/Animation/Montage/MontageSetPlayRate
+   使用蒙太奇实例播放倍率控制局部动画速度；不通过全局时间暂停实现命中强调。
+3. Squirrel Eiserloh — Math for Game Programmers: Juicing Your Cameras With Math，GDC 2016
+   https://www.gdcvault.com/play/1023557/Math-for-Game-Programmers-Juicing
+   参考镜头运动、平滑和震动的组合设计，并控制频繁近战下的镜头扰动。本文具体毫秒数、音量和厘米数是项目调参值，不是资料规定的通用标准。
+4. Epic — AAIController / Actor Ticking
+   https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/AIModule/AAIController?lang=en-US
+   https://dev.epicgames.com/documentation/en-us/unreal-engine/actor-ticking-in-unreal-engine
+   连续转向归入 Controller 的逐帧更新，高层选招保留低频决策；动画与确认接触后的表现使用相应 Tick Group 排序。
+5. Epic — Using Layered Animations / Transform (Modify) Bone
+   https://dev.epicgames.com/documentation/en-us/unreal-engine/using-layered-animations-in-unreal-engine
+   https://dev.epicgames.com/documentation/unreal-engine/animation-blueprint-transform-bone-in-unreal-engine?lang=en-US
+   参考在原动作之后叠加骨骼偏移的原则。本项目用原生 Transform Bone 节点在 FullBody 之后叠加 root 与两个脊柱骨的短脉冲，关闭全身选项时保留两个脊柱骨；普通轻击无需替换正在播放的攻击蒙太奇。
+
+新增源码：Source/bigbighdemo/Samurai/Combat/SamuraiIncomingHitFeedbackComponent.*。
+普通玩家攻击低速：Source/bigbighdemo/Samurai/Combat/SamuraiAttackHitPauseComponent.*。
+确认接触接入：Source/bigbighdemo/Samurai/Enemy/SamuraiEnemyAttackComponent.cpp。
+本地镜头：Source/bigbighdemo/Samurai/SamuraiCameraComponent.*。
+
+九、LowGrab / Pounce玩家击飞、倒地与逐招防御退距
+
+这套玩家受击流程由 IncomingHitFeedback 管理，状态为 None → Airborne → Grounded → GettingUp → None。它不使用敌人 Counter 专用的 SamuraiAirborneReaction 租约，不触发 Counter 的挑空、下砸、反弹或特写。入口必须是配置bKnocksPlayerDown的招式真实拳爪接触且玩家生命下降；当前为LowGrab与Pounce；没有击中、免伤、普通 Block、Tap 和精防都不获得该反应。当前已处于击飞流程时不会由重复接触重启该流程。
+
+物理通过LaunchCharacter请求远离来敌的初始冲量：LowGrab水平350cm/s、竖直620cm/s，Pounce为450/650cm/s，由 CharacterMovement 的 Falling、重力、墙面和地面碰撞继续运动。空中不按固定时间强行设 Walking 或贴地；真正的 Character::Landed 才进入 Grounded。Landed 回调执行时引擎的 MovementMode 仍可能是 Falling，之后由 CMC 完成 Walking 转换，所以回调不能用 IsMovingOnGround 先行拒绝。玩家移动组件保留这份外部水平冲量，不把动作输入锁误当成清零物理速度的理由；反应期间也不由移动输入改变受击朝向。
+若真正击中尚未处于该反应中的普通跳跃玩家，同样可重设受击抛射。350cm/s 是初始水平速度，不是保证飞出某个固定距离；现有空中制动和碰撞会自然改变后续速度与距离。原 Counter 自己的受控飞行动画依旧合法，验证“无玩家受击击飞”指不进入 IncomingKnockdown，不禁止 Counter 原有的 Flying 阶段。
+
+三段均使用玩家 GhostSamurai 骨架、FullBody 槽和 in-place 表演：
+- AM_Player_Boris_LowGrabAir：来自 Hit_Up 前 0–0.60s，以 0.8 倍形成 0.75s；自有序列消除原 pelvis XYZ 整体轨迹，避免动画内升降与物理抛射重复叠加。空中可停留末姿势等待真实地面。
+- AM_Player_Boris_LowGrabLand：Hit_Up 的 0.60–1.30s，以 1.5 倍形成约 0.467s，结束后另停留 KnockdownGroundHoldSeconds，默认 0.25s。
+- AM_Player_Boris_LowGrabGetUp：Hit_Up_GetUP 全段约 1.233s，以 KnockdownGetUpPlayRate 默认 1.25 倍起身。
+以上资源均位于 /Game/SamuraiEnemy/Boris/Montages。Air / Land 关闭自动混出以持有姿态；每次换段先按自己持有的蒙太奇和实例 ID 混出前段，再接管新段，不能把暂停的旧实例遗留到起身之后。GetUp 结束时释放最后一段。动画只负责姿势，胶囊离地与落地都由物理产生。
+
+IsStrongHitReacting 同时涵盖原地面强受击和这套击飞、倒地、起身，沿用 Combat 的移动及动作仲裁入口锁。进入反应前取消旧动作、输入缓冲、旧 Tap 与退步资源；三个阶段的 Light、Block、Jump 均被拒绝，结束后正常输入可重新起手。ClearFeedback、死亡、失去控制或结束运行只清理自己拥有的反应实例；在空中清理时保留物理速度和 Falling，让 CMC 安全落地。不能为终止表演而把角色传送回地面。
+
+可调字段：bKnocksPlayerDown；KnockdownAirMontage / LandMontage / GetUpMontage；KnockdownHorizontalSpeed / VerticalSpeed；KnockdownGroundHoldSeconds；KnockdownGetUpPlayRate。运行时诊断为 KnockdownState、KnockdownCount、KnockdownLandingCount、KnockdownGetUpCount、KnockdownFinishedCount、KnockdownPeakHeight；Finished 仅计自然起身结束，主动清理不冒充完成。
+
+防御退距独立于击飞：LowGrab与Pounce的BlockRecoilDistance=200、BlockRecoilSeconds=0.35 仅在真正普通格挡后使用；原其他招距离为 0 时回退玩家默认 25cm / 0.12s。同一退步过程中重复接触不叠加、不续时，成功 Tap 或切到精防清理玩家旧退步，敌人剩余攻击根运动同时取消。墙体可缩短后退，不能把 200cm 当成无视碰撞的目标传送距离。
+
+验证方法新增真实 LowGrab 接触、三段姿势、实际起飞高度与水平位移、真实落地和输入恢复；使用独立玩家墙边场景检查击飞碰撞与 Block200 截短。Tap / 精防对照要求玩家不进入击飞，敌旧蒙太奇根运动被取消，原 Counter 仍完成 66 点挑空下劈链。空挥、实际碰到无敌玩家及真实起飞后主动清理分别覆盖负例和生命周期。LowGrab 在其 PreferredRange 初始化，原三招的独立 160cm 夹具保持；所有接触后位移从实际 contact 帧采样，避免把敌招预先突进计入防御退距。
+
+引擎依据：Epic ACharacter::LaunchCharacter / Landed API，以及项目使用的 UE5.8 CharacterMovement::ProcessLanded 源码中先回调 Landed、再 SetPostLandedPhysics 的顺序。
+https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Engine/ACharacter/LaunchCharacter
+https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Engine/ACharacter/Landed

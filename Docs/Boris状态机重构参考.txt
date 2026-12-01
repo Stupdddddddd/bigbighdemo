@@ -1,0 +1,89 @@
+Boris 状态机重构：只狼 / 鬼武者：剑之道的参考与实现边界
+
+后续修订（2026-11-14）：当前空间决策、较长游弋、持续导航、近身滞回、已知目标LOS与动画连续性以 Boris游弋与近身移动.txt 为准。本文保留原三层执行与防御合同；旧版“近身合法招总是压过重招后游弋”“130cm立即退出游弋”和旧时长不再适用。
+
+本轮战斗方向是贴身交锋、连续攻防、清楚的招式承诺和收招机会。参考对象按用户要求采用《只狼》和《鬼武者：剑之道》。以下区分公开资料明确说明的玩法与本项目自己的工程实现；没有取得或复制这两款游戏的内部 AI 源码，也不声称其使用了本文的状态枚举。
+
+一、战斗参考：来源说了什么，本项目采用什么
+
+1. 《只狼》制作人 Robert Conkey 的官方教学
+https://blog.playstation.com/2019/03/21/how-to-survive-sekiro-shadows-die-twice-out-tomorrow-on-ps4/
+作者身份为 Activision Producer。原文明确强调连续弹开与主动攻击结合；根据敌人招式，有时必须快速连续多次弹开；缩距追击、拉开空间重新评估需要结合情境。
+本项目适配：DoubleClaw 两段之间保留同一招式的 Link 阶段，不因第一次普通格挡就重新选招；一招真正结束后，仍在有效距离内优先继续合法压制。游弋是调整空间的手段，不再用“完成固定两三招就绕圈”当统一节奏。
+
+2. 同制作人的原始采访：持续交锋的原因
+https://news.xbox.com/en-us/2019/03/19/sekiro-shadows-die-twice-interview/
+原文说明脱离交锋会让敌方架势恢复，攻击、弹开及情境追击共同维持主动；单纯打一下就跑或始终举盾都不是它鼓励的主要解法。
+本项目适配：让当前距离、可用招、上一招结果和后续招关系决定动作；不先随机预约远距离招式，再倒退到该招距离。这里借鉴攻防节奏，没有新增架势条，也没有把只狼的数值或玩家招式移植进来。
+
+3. 《鬼武者：剑之道》制作人 Akihito Kadowaki 的战斗介绍
+https://blog.playstation.com/2026/06/02/onimusha-way-of-the-sword-out-september-25-on-ps5-demo-out-today/
+原文将刀剑碰撞、Parry、Deflect 和 Issen 分别介绍，强调防御回应与攻击反馈的区别。
+本项目适配：维持已确定的三种接触结果：普通 Block 不取消敌招；右键 Tap 成功取消当前敌招并产生短反应/击退；原精准防御进入 Counter 的长反击机会。它们共享真实接触来源，但拥有不同结束原因，不能把每次防御都处理成同样的长硬直。
+
+4. 《鬼武者：剑之道》导演 Satoru Nihei 的原始采访
+https://blog.playstation.com/2026/08/25/onimusha-way-of-the-sword-interview-demo-update-detailed-new-trailer-revealed/
+导演明确说明 Break Issen 需要耗尽敌方 Stamina Gauge；它与传统依赖精确时机的 Issen 条件不同。
+本项目适配：大反击必须走明确的成功条件，不能由普通格挡或一个通用“受击”布尔值误触发。本轮保留现有精准防御 Counter，不增加一闪处决或体力耗尽系统。
+
+二、工程教程辅助：只借鉴职责和生命周期，不作为战斗风格依据
+
+Pandemic 的 John Krajewski，《Creating All Humans》：
+https://www.gamedeveloper.com/programming/creating-all-humans-a-data-driven-ai-framework-for-open-game-worlds
+作者说明了 Destroy All Humans 2 的 HFSM：同一父行为下的互斥子行为、局部优先级、动作关键阶段的不可打断条件，以及进入/退出/更新职责。本项目采用“唯一进入退出点 + 按原因取消”的工程约束，不搬入它的开放世界行为树。
+
+Reckoning 的 Michael Dawe，《Real-World Behavior Trees in Script》：
+https://www.gameaipro.com/GameAIPro/GameAIPro_Chapter07_Real-World_Behavior_Trees_in_Script.pdf
+官方配套示例源码：https://www.gameaipro.com/code/GameAIPro_Ch7.zip
+已只读检查示例 BehaviorTree.cpp、Behavior.cpp；基础示例是 precondition 驱动的递归执行。文章 §7.7.5/6 另说明退出清理先于新行为进入，以及按顺序执行接近、攻击、退开的组合。不能把这些高级扩展说成基础示例已完整实现；本项目也不照搬每次轮询重选正在播放的 Boss 动作。
+
+三、本项目的三层合同
+
+遭遇层 Encounter：Dormant / Engaged / Investigating / Returning / Disabled / Dead。
+负责目标感知、记忆、失视调查、越界回家和开关/死亡。失视或越界属于遭遇意图变化，不能在已承诺的攻击中途偷偷把移动控制交回导航；先记下待处理退出，再在执行释放后切换。死亡和明确停用直接走清理。
+
+战术层 Combat：None / Alert / Assess / Approach / Reposition / Orbit / Attack / Reaction。
+由 AIController 拥有。Assess 只选择当前满足距离、冷却、视线、高度等条件的招式；没有合法招时，根据当前空间进入接近、短调整或游弋。Move.Role 区分 Pressure / Finisher / GapCloser，FollowUpMoves 只提高合法后续招的优先级，不绕过距离或冷却。Attack 与 Reaction 观察角色的执行占用，不能自行提前结束动作。
+
+普通接近使用稳定的 EngagementDistance=155cm，接受半径8cm；不根据尚未合法的某个招式改变移动目标。太近且当前没有就绪合法招时，Reposition 只走到最近的就绪合法区间，不为 GapCloser 向外退。Approach 可在实际距离已满足 LowGrab 的条件时起这个 GapCloser。若水平接近但目标高度超出攻击限制，先向其真实已知位置寻路解决高度，不因水平距离够近而原地停摆，也不放宽攻击高度门。自然 Finisher 完成后，只有玩家打开了空间且当前没有就绪的普通近招，才考虑游弋；冷却空档也可游弋。游弋主要沿现有间距横移，不强制退到240cm的固定圆环。
+
+FollowUpContextSeconds 初值1.5秒，从观察到本次执行结束起算；自然结束的FollowUp优选和成功Tap后的重新接战意图都到期失效，不能在漫长追击后继续携带旧连招偏好。Tap的短反应先完整结束，之后当前合法Pressure招的权重乘2，但仍保留Finisher和其他合法候选，避免连续Tap导致重招永远被排除。精准防御则清除这类接战偏好，由原Counter及受控恢复结束后重新判断。
+
+执行层 AttackPhase：None / Windup / Active / Link / Recovery。
+由 AttackComponent 的真实 montage 实例和源时间拥有。Hit notify 区间定义 Active；两个命中区间之间是 Link；最后一击之后以及自然淡出属于 Recovery。弹反 notify 仍独立保存在每招动画中，不能用 Active 或 TrackingEndTime 替代精准弹反窗口。TrackingEndTime 仅管理朝向追踪截止。
+
+真正自然结束的唯一边界是该实例的 Montage Ended。BlendOutStarted 只关闭攻击接触并进入 Recovery，不代表姿势或根运动已经释放。结束记录携带 Move、AttackSerial、EndReason、结束时刻和精确一次的计数；之后角色再执行该招可选的 PostAttackRecoverySeconds。任一重复取消或旧实例延迟回调，都不能覆盖第一次结束结果。
+
+四、取消与控制权矩阵
+
+事件                         当前攻击处理                  后续控制
+普通玩家 Light 实际命中       保持同实例、时间和根运动      仅已有全身抖动与命中顿挫
+玩家普通 Block 接住一拳       保持同一敌招                  后续拳/收招继续，不重选动作
+真实 Tap 接触成功             TapParried，关闭全部窗口      短击退和 Tap 反应后重新评估
+真实精准防御接触成功          PrecisionParried              既有 Counter/击飞流程独占
+一般显式中断                 Interrupted                   清窗口、停止本实例根运动和导航
+停用/解除控制                 终止执行，不生成自然跟进      释放接触、根运动与导航占用
+死亡/拥有者失效               OwnerUnavailable              终止执行，禁止新决策
+失视/目标越界且已有承诺动作   保留动作，登记遭遇退出请求    真正结束后调查或回家
+自然播放到 Montage Ended     Completed，恰好一次           完成额外收招后才选择后续
+
+导航只属于 Approach/Reposition/Orbit/Returning 等移动战术；攻击 montage 根运动和真实受击位移拥有物理执行期。状态退出负责释放自己启动的导航请求，异步完成结果应关联请求，不允许旧请求回调取消新战术。
+
+五、五招的本轮数据排布
+
+Probe：Pressure；优选后续 DoubleClaw / HeavyClaw / LeapSlam；额外收招 0。
+DoubleClaw：Pressure；优选后续 HeavyClaw / LeapSlam；额外收招 0；两拳之间保留 Link。
+HeavyClaw：Finisher；完整动画后额外收招 0.08 秒；玩家拉开空间时允许短游弋。
+LeapSlam：Finisher；完整动画后额外收招 0.12 秒；玩家拉开空间时允许短游弋。
+LowGrab：GapCloser；优选后续 Probe / DoubleClaw；额外收招 0.08 秒。
+后续招权重倍率初值2，连续重复同招权重倍率0.35，合法机会未被选中时增加权重。防饥饿上限只统计当次实际合法的选招机会：Leap独立预算2，其他招默认使用总配置的5次预算；超预算优先仍不能绕过范围、冷却或其他门槛，也不预约远招再强迫角色走到该招距离。旧BurstAttacksMin/Max保留为兼容字段，不再驱动战术转换。以上是本项目的可调初值，不是参考游戏的内部数值。
+
+迁移脚本：Scripts/SamuraiEnemy/tune_boris_boss_fsm.py。
+显式写入开关：-SamuraiApplyEnemyAssets -SamuraiApplyBorisBossFSM。
+迁移仅写新增的战术字段；原五招伤害、根运动、碰撞球、命中及两种弹反窗口继续由既有资产负责。脚本比较前后受保护数据，并保存备份和 boris-boss-fsm-assets.json。
+
+六、验证要证明的行为
+
+Native：五招逐帧真实播放，独立读取 notify 验证 Windup/Active/Link/Recovery；特意复制一份提前 0.25 秒淡出的临时 montage，独立监听引擎 BlendOut/Ended，确认淡出期间仍拒绝起招；再验证完整结束后 0.35 秒额外收招期间拒绝起招、到期接受。重复取消与延迟 Ended 只产生一次结束，真实 Tap/Precision 接触保留不同原因。测试不写回正式资产、不手动推进 montage 位置，也不制造接触。
+
+PIE：验证真实自主战术变化、按当前范围选招、连续攻防和短调整、失视/回家、受击后恢复，以及任一执行期没有导航抢夺。2026-11-14最终连续玩法2950项、独立CaptureBossFSM 17项均通过；后者复测全五招、真实收招惩罚、完整游弋与Tap后重新前摇，并获取同一动作序号的前摇/命中/收招画面。详细统计、截图与验证边界见同目录Boris敌人框架.txt；历史数量不重复计入当前验收。

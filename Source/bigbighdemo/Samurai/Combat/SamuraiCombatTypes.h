@@ -4,7 +4,7 @@
 #include "SamuraiCombatTypes.generated.h"
 
 UENUM(BlueprintType)
-enum class ESamuraiActionId : uint8 { None, Move, Jump, Light1, Light2, Light3, Skill, Block, Dodge, Parry, Counter };
+enum class ESamuraiActionId : uint8 { None, Move, Jump, Light1, Light2, Light3, Skill, Block, Dodge, Parry, Counter, Light4 };
 
 UENUM(BlueprintType)
 enum class ESamuraiActionLayer : uint8 { Locomotion, Basic, Skill, Defense };

@@ -22,6 +22,8 @@ public:
     virtual void ActivateAbility(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData) override;
     virtual void EndAbility(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled) override;
     void ReleaseHeldAction();
+    /** Toggle only this Block ability's owned defense tag while its presentation remains active. */
+    void SetGuardDefenseEnabled(bool bEnabled);
     void Landed();
     ESamuraiActionPhase GetPhase() const { return Phase; }
     USamuraiActionConfig* GetDefinition() const { return Definition; }
@@ -32,6 +34,8 @@ public:
     UFUNCTION(BlueprintPure, Category="Samurai|Combat") float GetPhaseSourceStart() const;
     UFUNCTION(BlueprintPure, Category="Samurai|Combat") float GetPhaseSourceEnd() const;
     UFUNCTION(BlueprintPure, Category="Samurai|Combat") bool IsDamageWindowOpen() const { return bDamageWindowOpen; }
+    UFUNCTION(BlueprintPure, Category="Samurai|Combat") float GetEnergyDamageMultiplier() const { return EnergyDamageMultiplier; }
+    UFUNCTION(BlueprintPure, Category="Samurai|Combat") float GetEnergySpeedMultiplier() const { return EnergySpeedMultiplier; }
     void HandlePhaseNotify(UAnimSequenceBase* Source, int32 InstanceId, ESamuraiActionPhase NewPhase);
     void HandleHitWindowBegin(UAnimSequenceBase* Source, int32 InstanceId, const USamuraiHitWindowNotifyState* Window);
     void HandleHitWindowEnd(UAnimSequenceBase* Source, int32 InstanceId, const USamuraiHitWindowNotifyState* Window);
@@ -66,5 +70,7 @@ private:
     float RecoverySourceStart = 0.f;
     float ActionSourceEnd = 0.f;
     float EffectiveInitialRate = 1.f;
+    float EnergyDamageMultiplier = 1.f;
+    float EnergySpeedMultiplier = 1.f;
     double PhaseStartedAt = 0.;
 };

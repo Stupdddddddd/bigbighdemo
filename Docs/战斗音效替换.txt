@@ -1,0 +1,63 @@
+战斗音效替换
+
+一、触发规则
+
+1. hitting-a-metal-object.mp3
+   对应普通格挡受击，以及左键精准弹反、右键瞬时弹反成功。
+   普通格挡与左键精准弹反音量倍率为 0.85；右键成功弹反为 1.0，使用相同音色与音高，略微突出成功反馈。
+   资产：/Game/SamuraiCombat/Feedback/Audio/User/SW_GuardMetal
+
+2. sword-saber-swing-in-the-air.mp3
+   对应玩家 Light1、Light2、Light3 普攻，在 BeginDamageWindow 开启有效攻击窗口时播放一次。
+   挥空也播放；在有效窗口前取消动作则不播放。连段按各次攻击分别触发。
+   资产：/Game/SamuraiCombat/Feedback/Audio/User/SW_LightSwing
+
+3. instant-cut.mp3
+   对应玩家武器命中并实际造成正数伤害，包括普攻、F 技能和 Counter 反击派生。
+   命中声在确认伤害后播放；挥空、未造成伤害的接触不触发。
+   资产：/Game/SamuraiCombat/Feedback/Audio/User/SW_SwordCut
+
+右键瞬时弹反也通过统一声音组件播放上述金属声，旧音效不再叠加。其特写不会在下一帧清理自身声音和火花。Counter 原有的金属撞击层已移除，保留落地重击层；玩家实际命中时增加上述斩击命中声。
+
+二、集中调节
+
+音效由 USamuraiCombatAudioComponent 管理。
+源码：Source/bigbighdemo/Samurai/Combat/SamuraiCombatAudioComponent.h、.cpp。
+默认音量：GuardVolume = 0.85，TapVolume = 1.0，SwingVolume = 0.8，CutVolume = 1.0；音高倍率固定为 1.0。
+音效使用最多 12 个独立播放声部，正常命中不会打断正在播放的挥刀声，连击可保留上一声的短尾音；全部声部占用时才轮换复用。
+三个 SoundWave 均为非循环的一次性音效。
+
+三、源文件与导入
+
+原始来源：C:/Users/19271/Downloads 下的上述三个 MP3；原文件保持不变。
+项目内保留原始副本：SourceAssets/CombatAudio/User/Originals/。
+导入用 WAV：SourceAssets/CombatAudio/User/，为 PCM16、44.1 kHz，保留原始声道和音量。
+挥刀声仅去除约 112.018 ms 的前导静音，保留 10 ms 起音余量；未做尾部裁剪、归一化或变调。
+格挡声长约 0.805 s（立体声），挥刀声约 0.973 s（立体声），斩击命中声约 0.362 s（单声道）。
+源文件和 WAV 的 SHA256、裁剪量与时长见 SourceAssets/CombatAudio/User/user-audio-manifest.json。
+
+复现步骤：
+1. 用普通 Python 运行 Scripts/SamuraiCombat/prepare_user_audio.py。
+   默认读取上述 Downloads 路径，可用 --source-dir 指定原始 MP3 所在文件夹。
+   默认使用 Saved/CodexMediaTools/imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v9.0.2.exe；也可用 --ffmpeg 指定现有 FFmpeg。
+2. 在 UE Python 中运行 Scripts/SamuraiCombat/import_user_audio.py，命令行附带 -SamuraiApplyUserAudio 才会写入资产。
+   不带该标记仅检查。导入会验证源文件哈希、音频时长与声道，设置非循环播放，并写入版本元数据。
+   覆盖已有包之前，备份到 Saved/CodexEnemy/UserAudioBackups/。
+   导入结果见 Saved/CodexEnemy/user-audio-assets.json。
+3. 编译完成后，用 Scripts/SamuraiCombat/RunUserAudioValidation.ps1 执行带声音的 PIE 验证。
+   对应验证脚本为 Scripts/SamuraiCombat/validate_user_audio.py，不应传入 -NoSound。
+
+验证结果见 Saved/CodexEnemy/user-audio-assets.json、Saved/CodexEnemy/user-audio-validation.json。
+实际混音录音见 Saved/CodexEnemy/AudioCaptures/。提前取消普攻没有触发任何声源时，混音器不生成 WAV，这是预期结果；其他场景必须生成录音。
+离屏验证在测试进程内设置 au.DisableAppVolume=1，绕过编辑器无焦点时的强制静音；不写入游戏或用户音量配置，也不修改音效资产的音量和衰减。
+用 Python 运行 Scripts/SamuraiCombat/summarize_user_audio.py，检查实际输出非静音及削波样本比例，生成 Saved/CodexEnemy/tap-audio-shift-summary.json，并记录对应 DLL 哈希。左 Shift 翻滚、Ctrl 奔跑切换也有真实按键验证；这两个没有攻击音效的场景允许不生成 WAV。
+本次右键音效与 Shift 键位编译日志见 Saved/CodexEnemy/tap-audio-shift-build.log；PIE 日志见 Saved/CodexEnemy/user-audio-validation.log。
+本说明描述配置与复现方法；实际通过情况以对应运行产生的报告为准。
+
+上一轮三种音效替换验证：Development Editor / Win64 构建成功。7 个有声实战场景 75 项检查，以及 60Hz 原生防御/反击回归 115 项检查，合计 190 项通过、0 失败。该版本的构建哈希和录音结果保留在 user-audio-summary.json。
+
+四、键位追加调整
+
+左 Shift 改为翻滚，沿用现有翻滚速度、无敌和取消规则；长按只触发一次，松开后再次按下可再次翻滚。Alt 和手柄翻滚键继续可用。左 Ctrl 仍为单击切换持续奔跑／行走，手柄左肩键仍可按住奔跑。
+
+本次追加验证：Development Editor / Win64 构建成功，9 个场景、105 项检查通过、0 失败。右键金属声单次触发且实录峰值约 0.691，普通格挡约 0.575，两者均无削波。Shift 长按／松开重按、Ctrl 两次切换与 Alt 取消全部通过；最终记录见 tap-audio-shift-summary.json。

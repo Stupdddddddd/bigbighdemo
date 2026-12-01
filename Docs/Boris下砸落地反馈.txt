@@ -1,0 +1,54 @@
+历史版本说明：拳落地时刻、范围伤害、击飞/击退与震屏参数已由2026-11-14后续修订覆盖，请先阅读同目录《Boris十连击与拳落地修订.txt》。以下保留上一轮实现及当时的验证记录。
+
+Boris 下砸落地反馈
+2026-11-14
+
+下砸仍使用完整Ultimate_LSA和上一轮的250cm升降根运动。本轮只强化落地表现及命中结果；调参入口是 /Game/SamuraiEnemy/Boris/DA_Boris_LeapSlam。
+
+落地冲击
+AM_Boris_UltimateSlam新增Landing Impact轨道，Enemy Ground Impact点通知位于1.36秒。攻击组件在当前蒙太奇跨过该时刻后，用真实胶囊底部高度和头部下方的地面检测确认接触可行走地面，再触发一次反馈。实际接触/弹反先结算；提前取消或同帧弹反不会留下延迟砸地效果。打空仍会冲击地面，但特效和震动本身不造成范围伤害。
+
+特效来自Boris供应商P_ImpactBlast的项目自有副本：
+/Game/SamuraiEnemy/Boris/Feedback/P_Boris_SlamImpact
+包含近地爆闪、向外扩散的冲击和火花，缩放0.4；限定单次发射，组件自动销毁并有3秒清理上限。特效处于真实世界位置，不附着在角色身上，因此Boss收身或被推离后不会把地面爆闪带走。
+
+重击音效：
+/Game/SamuraiEnemy/Boris/Feedback/SW_Boris_SlamGround
+0.52秒单声道，叠加石质瞬态、低频冲击和碎屑尾音；峰值约-1.94dBFS，无循环。默认音量0.8，空间化播放、带距离衰减和遮挡衰减，与身体命中的声音分开。源WAV在Saved/CodexEnemy/SW_Boris_SlamGround.wav。
+
+镜头：落地后0.20秒的定向冲击，快速衰减并带短残震，默认强度1.15、最大影响距离850cm。根据距离及真实遮挡衰减，仅作用于本地玩家当前镜头，不改ControlRotation、锁定目标、伤害或弹反窗口。沿用相机的有界震动计算，但明确区分落地震动与玩家精准反击演出的控制权，避免震动打断玩家倒地流程。
+
+三种命中结果
+未格挡/弹反：真实伤害30后，水平初速度440cm/s、垂直650cm/s击飞。复用已经验证的玩家Air / Land / GetUp动画链。实际CMC落地才进入倒地，额外停留0.30秒，再以1.25倍速起身；空中、倒地、起身期间限制操作，结束恢复。遇墙或天花板由真实胶囊碰撞处理，不用传送模拟击退。
+普通格挡：保持生命值，请求200cm / 0.35秒的水平退步，遇墙截短；不进入击飞链。起手Tap窗口过期后才算普通格挡。
+右键Tap弹反：保留48cm真实Boss退步，使用专属AM_Boris_SlamDeflect（Stun_Start前0.55秒），恢复时长0.65秒，后仰比原来的短反应更清楚。接触后保留该招式的数据引用，即使攻击已经同步取消，仍能选择该招专属反馈；蓝色火花/闪光相应加强。Boss在空中被弹开后继续受重力影响，不瞬移落地，也不再播放本次落地爆炸。
+左键精准弹反：保留既有精防停顿、Boss硬直与反击派生演出，取消下砸，抑制本招落地爆炸。窗口仍为左键1.24–1.40秒，右键同中心1.5倍的1.20–1.44秒。
+
+后续调节
+GroundImpactEffect / Sound / Scale / Volume：资产与大小、音量。
+GroundImpactCameraStrength / Radius：震动强度与影响距离；时长在相机NotifyEnemyGroundImpact中为0.20秒。
+KnockdownHorizontalSpeed / VerticalSpeed / GroundHoldSeconds / GetUpPlayRate：击飞、倒地、起身。
+BlockRecoilDistance / Seconds：普通格挡退步。
+TapParryReactionMontage / RecoverySeconds：当前招式的Boss弹反反应。
+ImpactCameraStrength：实际身体接触反馈强度，本招1.5。
+Landing Impact点通知：调整动画时刻，物理地面确认和防重复仍由组件保证。精准防御时间仍由原通知单独调整。
+
+资产迁移
+Scripts/SamuraiEnemy/tune_boris_slam_impact.py，须同时带-SamuraiApplyEnemyAssets和-SamuraiApplyBorisSlamImpact。仅修改自有资产；修改前备份在Saved/CodexEnemy/SlamImpactBackups。源根运动文件哈希及原命中/精防通知对象保持不变。脚本有版本标签，重复执行不会覆盖后续人工调参。
+
+验证
+RunEnemyValidation.ps1：真实骨骼接触、三种防御、墙面、空挥、免伤、击飞恢复、取消清理、落地反馈唯一性与弹反后无残留冲击。
+RunBorisSlamImpactValidation.ps1：独立渲染场景，初始将角色放在160cm并关闭自主AI，只发起真实完整蒙太奇和映射防御输入。测试期间不伪造伤害或防御回调；检查实际AudioComponent播放、镜头位移、物理退步、反应动画，并保存画面。该夹具用来复核四种结果，不代表自主AI选招或硬件性能测试。
+
+实现参考
+Epic SpawnEmitterAtLocation（世界空间生成、播放结束自动销毁）：
+https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Engine/UGameplayStatics/SpawnEmitterAtLocation
+Epic Camera Shakes（短时反馈、按位置距离衰减）：
+https://dev.epicgames.com/documentation/unreal-engine/camera-shakes-in-unreal-engine
+本项目镜头继续使用已有单一相机求解器，避免并行叠加另一套相机控制。
+
+最终验收记录
+Development Editor构建成功。最终DLL及资产之后的30/60/120Hz各1296项、独立有声渲染四种结果共40项，合计3928项，0失败。
+渲染场景：未防御生命100→70，实际升高130.12cm，击飞/落地/起身/完成各1次；普通格挡实退200.057cm且不掉血、不击飞；右键弹反、左键精准弹反均无延迟落地爆炸。落地粒子生成、AudioComponent实际播放、镜头位移与归零均确认。帧率回归另覆盖空挥仍落地、空中取消无残留、墙面截短、免伤与恢复清理。
+画面已核对：Docs/Screenshots/BorisSlamImpact_Results.jpg及同目录BorisSlam开头的原图。单次抓帧会造成测试卡顿，图组用于结果/姿态/特效复核，不用于性能判断。
+汇总：Saved/CodexEnemy/boris-slam-impact-summary.json（含DLL、资产和报告哈希）。
